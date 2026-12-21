@@ -18,7 +18,7 @@ sudo cec-tap doctor                # check the driver and adapter
 `record` never overwrites a file. It exits with status 1 if the bus was silent.
 `cec-tap --help` lists every exit status. On another Linux machine, decode a
 trace with `cec-tap decode` or `cec-ctl --analyze-pin trace.pin` (package
-`v4l-utils`); only `cec-tap decode` filters ringing.
+`v4l-utils`); only `cec-tap` filters ringing.
 
 **Ringing.** With the tap on a TV's spare HDMI port, the first real capture
 showed pulses of 3 to 55 µs on almost every rising edge once the TV and its
@@ -26,9 +26,11 @@ devices were active: the released wire rises slowly and crosses the Pi's input
 threshold several times. Raw, `cec-ctl` turned them into thousands of "too
 short" warnings and garbage frames. `decode` removes every pulse under 100 µs
 first (the shortest real CEC pulse is a 0.4 ms low); on that trace it recovered
-38 clean messages and no unknown frames. `decode --raw` skips the filter.
-`watch` decodes live and cannot filter, so on a noisy bus use `record`, then
-`decode`.
+38 clean messages and no unknown frames. `watch` filters the same way live: it
+runs `cec-ctl --store-pin -` into the filter and the filter into
+`cec-ctl --analyze-pin -`, so messages appear as they happen. Both commands
+also hide `cec-ctl`'s timing warnings and print how many they hid. `--raw`
+skips the filter and `--warnings` shows the warnings.
 
 **Terms.** *CEC*: the one-wire bus HDMI devices use to send each other remote
 control and power commands. *Adapter*: a CEC port as Linux sees it,
@@ -155,8 +157,13 @@ bypassing the driver, saw the same short-pulse rate as the driver did, so the
 ringing is on the wire, not in the driver. With the filter, `decode` recovered
 38 messages with no unknown frames.
 
-Not tested: `watch` on a noisy bus (it has no filter), the tap wired inline
-instead of on a spare port, and buses other than this one.
+`watch` was then checked in the build VM by replaying that trace at its own
+pace through a stand-in for the monitoring `cec-ctl`: the same 38 messages
+appeared as they happened, and Ctrl-C exited with status 0 and left no
+processes behind.
+
+Not tested: `watch` against the live bus, the tap wired inline instead of on a
+spare port, and buses other than this one.
 
 ## License
 

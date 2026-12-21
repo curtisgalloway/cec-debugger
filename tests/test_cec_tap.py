@@ -219,28 +219,108 @@ class DeglitchTest(unittest.TestCase):
         text = "".join(_trace((1, 5000), (0, 400), (1, 2000)))
         self.assertEqual(cec_tap.deglitch(text), (text, 0))
 
-    def test_decode_filters_unless_raw(self):
+    def test_stream_holds_only_the_newest_edge(self):
+        glitches = cec_tap.Deglitcher()
+        lines = _trace((1, 5000), (0, 600), (1, 9), (0, 3), (1, 900))
+        self.assertEqual(glitches.feed(lines[0]), [])
+        self.assertEqual(glitches.feed(lines[1]), [lines[0]])
+        self.assertEqual(glitches.feed(lines[2]), [lines[1]])
+        self.assertEqual(glitches.feed(lines[3]), [])
+        self.assertEqual(glitches.feed(lines[4]), [])
+        self.assertEqual(glitches.flush(), [lines[4]])
+        self.assertEqual(glitches.removed, 1)
+
+    def test_pump_matches_whole_file_filter(self):
+        text = HEADER + "".join(
+            _trace((1, 5000), (0, 1591), (1, 55), (0, 5), (1, 749), (0, 600))
+        )
+        sent = []
+        analyzer = mock.Mock(send=sent.extend)
+        read_end, write_end = os.pipe()
+        os.write(write_end, text.encode())
+        os.close(write_end)
+        cec_tap.pump(read_end, analyzer, raw=False)
+        os.close(read_end)
+        self.assertEqual("".join(sent), cec_tap.deglitch(text)[0])
+
+
+class FakeAnalyzer:
+    """Stands in for cec-ctl --analyze-pin; records what it was sent."""
+
+    sent: list[str] = []
+
+    def __init__(self, cec_ctl, warnings):
+        del cec_ctl
+        self.warnings = warnings
+
+    def send(self, lines):
+        FakeAnalyzer.sent.append("".join(lines))
+
+    def finish(self):
+        return 0
+
+
+class DecodeTest(unittest.TestCase):
+    """decode filters unless --raw, and hides warnings unless --warnings."""
+
+    def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        trace = Path(tmp.name) / "t.pin"
-        trace.write_text("".join(_trace((1, 5000), (0, 600), (1, 9), (0, 3), (1, 900))))
-        seen = []
-
-        def fake_run(command, check):  # pylint: disable=unused-argument
-            seen.append(Path(command[-1]).read_text())
-            return mock.Mock(returncode=0)
-
-        with mock.patch.object(
-            cec_tap, "need_cec_ctl", return_value="cec-ctl"
-        ), mock.patch.object(
-            cec_tap.subprocess, "run", side_effect=fake_run
-        ), mock.patch(
-            "sys.stderr"
+        self.trace = Path(tmp.name) / "t.pin"
+        self.trace.write_text(
+            "".join(_trace((1, 5000), (0, 600), (1, 9), (0, 3), (1, 900)))
+        )
+        FakeAnalyzer.sent = []
+        for patcher in (
+            mock.patch.object(cec_tap, "need_cec_ctl", return_value="cec-ctl"),
+            mock.patch.object(cec_tap, "Analyzer", FakeAnalyzer),
+            mock.patch("sys.stderr"),
         ):
-            self.assertEqual(cec_tap.main(["decode", str(trace)]), cec_tap.EXIT_OK)
-            self.assertEqual(cec_tap.main(["decode", "--raw", str(trace)]), 0)
-        self.assertEqual(len(_pulses(seen[0])), 3)
-        self.assertEqual(seen[1], trace.read_text())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_filters_by_default(self):
+        self.assertEqual(cec_tap.main(["decode", str(self.trace)]), cec_tap.EXIT_OK)
+        self.assertEqual(len(_pulses(FakeAnalyzer.sent[0])), 3)
+
+    def test_raw_skips_filter(self):
+        self.assertEqual(cec_tap.main(["decode", "--raw", str(self.trace)]), 0)
+        self.assertEqual(FakeAnalyzer.sent[0], self.trace.read_text())
+
+
+class WarningFilterTest(unittest.TestCase):
+    """The analyzer's printer hides warning lines unless asked."""
+
+    def run_printer(self, output, warnings):
+        analyzer = cec_tap.Analyzer.__new__(cec_tap.Analyzer)
+        analyzer.warnings = warnings
+        analyzer.hidden = 0
+        analyzer.process = mock.Mock(stdout=iter(output))
+        with mock.patch("sys.stdout") as stdout:
+            analyzer._print()  # pylint: disable=protected-access
+        return "".join(c.args[0] for c in stdout.write.call_args_list), analyzer.hidden
+
+    OUTPUT = [
+        "Transmit from TV to all (0 to 15):\n",
+        "\n",
+        "1.0: warn: low drive for 3.71 ms\n",
+        "\n",
+        "1.1: rx 0xa2 ACK (warn: spurious byte)\n",
+    ]
+
+    def test_hidden_by_default(self):
+        printed, hidden = self.run_printer(self.OUTPUT, warnings=False)
+        self.assertEqual(
+            printed,
+            "Transmit from TV to all (0 to 15):\n\n"
+            "1.1: rx 0xa2 ACK (warn: spurious byte)\n",
+        )
+        self.assertEqual(hidden, 1)
+
+    def test_shown_on_request(self):
+        printed, hidden = self.run_printer(self.OUTPUT, warnings=True)
+        self.assertEqual(printed, "".join(self.OUTPUT))
+        self.assertEqual(hidden, 0)
 
 
 class CommandLineTest(unittest.TestCase):

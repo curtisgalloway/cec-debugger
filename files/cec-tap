@@ -6,12 +6,11 @@
   sudo cec-tap watch                 decode traffic live, Ctrl-C to stop
   sudo cec-tap record 60 trace.pin   save 60 seconds of pin timing
   cec-tap decode trace.pin           decode a saved trace, no Pi needed
-  cec-tap decode --raw trace.pin     decode it without the ringing filter
   sudo cec-tap doctor                check the driver, adapter and wiring
 
-decode first removes pulses shorter than 100 us, which are ringing on slow
-rising edges; the shortest real CEC pulse is about 400 us. watch decodes live
-and cannot filter, so on a noisy bus use record, then decode.
+watch and decode remove pulses shorter than 100 us, which are ringing on slow
+rising edges (the shortest real CEC pulse is about 400 us), and hide cec-ctl's
+timing warnings. --raw keeps the short pulses; --warnings shows the warnings.
 
 Only cec-ctl's pin-monitoring mode is used. Nothing here transmits, claims a
 logical address or sets a physical address.
@@ -30,11 +29,12 @@ import dataclasses
 import fcntl
 import os
 from pathlib import Path
+import select
 import shutil
 import struct
 import subprocess
 import sys
-import tempfile
+import threading
 import time
 
 VERSION = "1.0"
@@ -57,6 +57,9 @@ LOG_ADDRS_SIZE = 92
 
 # Shorter pulses are ringing, not CEC: the shortest real one is a 0.4 ms low.
 GLITCH_SECONDS = 100e-6
+# watch passes a held edge on when no line arrives for this long. A glitch's
+# second edge follows within microseconds, so this only delays output.
+HOLD_SECONDS = 0.02
 
 SKILL = f"""---
 name: cec-tap
@@ -212,16 +215,100 @@ def run_monitor(command: list[str]) -> bool:
             return True
 
 
-def watch() -> int:
-    command = [need_cec_ctl(), "-d", open_tap(), "--monitor-pin"]
-    print(
-        "cec-tap: live decoding has no ringing filter; if many bits warn "
-        "'too short', use record, then decode.",
-        file=sys.stderr,
-    )
+class Analyzer:
+    """cec-ctl --analyze-pin reading a trace from a pipe, warnings optional."""
+
+    def __init__(self, cec_ctl: str, warnings: bool):
+        self.warnings = warnings
+        self.hidden = 0
+        # Into a pipe, cec-ctl's output is block-buffered, so live messages
+        # would arrive in bursts; stdbuf makes it line-buffered.
+        stdbuf = shutil.which("stdbuf")
+        prefix = [stdbuf, "-oL"] if stdbuf else []
+        self.process = subprocess.Popen(
+            prefix + [cec_ctl, "--analyze-pin", "-"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            encoding="ascii",
+            errors="replace",
+        )
+        self.printer = threading.Thread(target=self._print, daemon=True)
+        self.printer.start()
+
+    def _print(self) -> None:
+        blank = False
+        for line in self.process.stdout:
+            if not self.warnings and ": warn: " in line:
+                self.hidden += 1
+                continue
+            if line == "\n" and blank:
+                continue
+            blank = line == "\n"
+            sys.stdout.write(line)
+            sys.stdout.flush()
+
+    def send(self, lines: list[str]) -> None:
+        if lines:
+            self.process.stdin.write("".join(lines))
+            self.process.stdin.flush()
+
+    def finish(self) -> int:
+        """Ends the input, waits for the output; returns cec-ctl's status."""
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
+        status = self.process.wait()
+        self.printer.join()
+        if self.hidden:
+            print(
+                f"cec-tap: hid {self.hidden} timing warnings; --warnings shows them",
+                file=sys.stderr,
+            )
+        return status
+
+
+def pump(source: int, analyzer: Analyzer, raw: bool) -> None:
+    """Copies trace lines from a file descriptor to the analyzer until EOF."""
+    glitches = Deglitcher()
+    pending = b""
+    while True:
+        ready, _, _ = select.select([source], [], [], HOLD_SECONDS)
+        if not ready:
+            analyzer.send(glitches.flush())
+            continue
+        chunk = os.read(source, 65536)
+        if not chunk:
+            analyzer.send(glitches.flush())
+            return
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            text = line.decode("ascii", "replace") + "\n"
+            analyzer.send([text] if raw else glitches.feed(text))
+
+
+def watch(raw: bool = False, warnings: bool = False) -> int:
+    cec_ctl = need_cec_ctl()
+    device = open_tap()
+    analyzer = Analyzer(cec_ctl, warnings)
+    stopped = False
+    with subprocess.Popen(
+        [cec_ctl, "-d", device, "--monitor-pin", "--store-pin", "-"],
+        stdout=subprocess.PIPE,
+    ) as monitor:
+        try:
+            pump(monitor.stdout.fileno(), analyzer, raw)
+        except KeyboardInterrupt:
+            stopped = True
+        except BrokenPipeError:
+            pass
+        finally:
+            monitor.terminate()
+            monitor.wait()
+            analyzer.finish()
     # cec-ctl exits 0 even when it cannot start monitoring, so any exit that
     # the user did not ask for is a failure.
-    if run_monitor(command):
+    if stopped:
         return EXIT_OK
     raise TapError("cec-ctl stopped by itself; see its message above.", EXIT_MONITOR)
 
@@ -308,52 +395,82 @@ def record(seconds: int, output: Path) -> int:
     return EXIT_OK
 
 
-def deglitch(text: str) -> tuple[str, int]:
-    """Removes pulses shorter than GLITCH_SECONDS; returns the trace and count.
+class Deglitcher:
+    """Removes pulses shorter than GLITCH_SECONDS from a stream of trace lines.
 
-    A pulse is two edges closer together than the limit. Both go, so the level
-    carries on as before it, and later edges are judged against the earlier
-    surviving edge. Headers, state lines and repeated levels (cec-ctl's idle
-    markers) are kept as they are.
+    The newest edge is held until the next one shows it was not the start of a
+    glitch. A glitch loses both edges, so the level carries on as before it.
+    Headers, state lines and repeated levels (cec-ctl's end-of-bit markers)
+    pass through in order.
     """
-    lines: list[str] = []
-    edges: list[tuple[float, int, int]] = []  # time, level, index in lines
-    removed = 0
-    for line in text.splitlines(keepends=True):
+
+    def __init__(self):
+        self.level = None  # level after the last edge passed on
+        self.held: tuple[float, int, str] | None = None  # time, level, line
+        self.after: list[str] = []  # lines that arrived behind the held edge
+        self.removed = 0
+
+    def feed(self, line: str) -> list[str]:
+        """Takes one line; returns the lines that are now safe to pass on."""
         fields = line.split()
         if line.startswith("#") or len(fields) != 2:
-            lines.append(line)
-            continue
+            return self._behind(line)
         when, level = float(fields[0]), int(fields[1], 16) & 1
-        changed = not edges or level != edges[-1][1]
-        if changed and len(edges) > 1 and when - edges[-1][0] < GLITCH_SECONDS:
-            lines[edges.pop()[2]] = ""
-            removed += 1
-            continue
-        if changed:
-            edges.append((when, level, len(lines)))
-        lines.append(line)
-    return "".join(lines), removed
+        current = self.held[1] if self.held else self.level
+        if level == current:
+            return self._behind(line)
+        if self.held and when - self.held[0] < GLITCH_SECONDS:
+            self.removed += 1
+            out, self.held, self.after = self.after, None, []
+            return out
+        out = self.flush()
+        self.held = (when, level, line)
+        return out
+
+    def flush(self) -> list[str]:
+        """Passes on the held edge and everything behind it."""
+        out = []
+        if self.held:
+            out.append(self.held[2])
+            self.level = self.held[1]
+            self.held = None
+        out += self.after
+        self.after = []
+        return out
+
+    def _behind(self, line: str) -> list[str]:
+        if self.held:
+            self.after.append(line)
+            return []
+        return [line]
 
 
-def decode(trace: Path, raw: bool = False) -> int:
+def deglitch(text: str) -> tuple[str, int]:
+    """Filters a whole trace; returns it and the number of pulses removed."""
+    glitches = Deglitcher()
+    lines = [
+        out for line in text.splitlines(keepends=True) for out in glitches.feed(line)
+    ]
+    return "".join(lines + glitches.flush()), glitches.removed
+
+
+def decode(trace: Path, raw: bool = False, warnings: bool = False) -> int:
     if not trace.is_file():
         raise TapError(f"no such file: {trace}", EXIT_USAGE)
-    cec_ctl = need_cec_ctl()
-    with tempfile.NamedTemporaryFile("w", suffix=".pin", encoding="ascii") as clean:
-        source = str(trace)
-        if not raw:
-            text, removed = deglitch(trace.read_text(encoding="ascii"))
-            clean.write(text)
-            clean.flush()
-            source = clean.name
-            print(
-                f"cec-tap: removed {removed} pulses shorter than "
-                f"{GLITCH_SECONDS * 1e6:.0f} us (ringing); --raw keeps them",
-                file=sys.stderr,
-            )
-        result = subprocess.run([cec_ctl, "--analyze-pin", source], check=False)
-    if result.returncode:
+    text = trace.read_text(encoding="ascii")
+    if not raw:
+        text, removed = deglitch(text)
+        print(
+            f"cec-tap: removed {removed} pulses shorter than "
+            f"{GLITCH_SECONDS * 1e6:.0f} us (ringing); --raw keeps them",
+            file=sys.stderr,
+        )
+    analyzer = Analyzer(need_cec_ctl(), warnings)
+    try:
+        analyzer.send([text])
+    except BrokenPipeError:
+        pass
+    if analyzer.finish():
         raise TapError(f"cec-ctl could not decode {trace}.", EXIT_USAGE)
     return EXIT_OK
 
@@ -387,15 +504,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--skill", action="store_true", help="print usage notes for coding agents"
     )
     commands = parser.add_subparsers(dest="command")
-    commands.add_parser("watch", help="decode traffic live")
+    filters = argparse.ArgumentParser(add_help=False)
+    filters.add_argument(
+        "--raw", action="store_true", help="keep pulses under 100 us (no filter)"
+    )
+    filters.add_argument(
+        "--warnings", action="store_true", help="show cec-ctl's timing warnings"
+    )
+    commands.add_parser("watch", parents=[filters], help="decode traffic live")
     sub = commands.add_parser("record", help="save a timing trace")
     sub.add_argument("seconds", type=positive_int)
     sub.add_argument("output", type=Path)
-    sub = commands.add_parser("decode", help="decode a saved trace")
+    sub = commands.add_parser("decode", parents=[filters], help="decode a saved trace")
     sub.add_argument("trace", type=Path)
-    sub.add_argument(
-        "--raw", action="store_true", help="keep pulses under 100 us (no filter)"
-    )
     commands.add_parser("doctor", help="check the driver and adapter")
     args = parser.parse_args(argv)
     if not args.skill and not args.command:
@@ -410,11 +531,11 @@ def main(argv: list[str]) -> int:
         return EXIT_OK
     try:
         if args.command == "watch":
-            return watch()
+            return watch(args.raw, args.warnings)
         if args.command == "record":
             return record(args.seconds, args.output)
         if args.command == "decode":
-            return decode(args.trace, args.raw)
+            return decode(args.trace, args.raw, args.warnings)
         return doctor()
     except TapError as e:
         print(f"cec-tap: {e}", file=sys.stderr)
