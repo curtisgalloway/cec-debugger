@@ -1059,7 +1059,7 @@ static enum hrtimer_restart cec_pin_timer(struct hrtimer *timer)
 static int cec_pin_thread_func(void *_adap)
 {
 	struct cec_adapter *adap = _adap;
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	pin->enabled_irq = false;
 	pin->enable_irq_failed = false;
@@ -1157,7 +1157,7 @@ static int cec_pin_thread_func(void *_adap)
 
 static int cec_pin_adap_enable(struct cec_adapter *adap, bool enable)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	if (enable) {
 		cec_pin_read(pin);
@@ -1192,7 +1192,7 @@ static int cec_pin_adap_enable(struct cec_adapter *adap, bool enable)
 
 static int cec_pin_adap_log_addr(struct cec_adapter *adap, u8 log_addr)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	if (log_addr == CEC_LOG_ADDR_INVALID)
 		pin->la_mask = 0;
@@ -1213,7 +1213,7 @@ void cec_pin_start_timer(struct cec_pin *pin)
 static int cec_pin_adap_transmit(struct cec_adapter *adap, u8 attempts,
 				      u32 signal_free_time, struct cec_msg *msg)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	/*
 	 * If a receive is in progress, then this transmit should use
@@ -1244,7 +1244,7 @@ static int cec_pin_adap_transmit(struct cec_adapter *adap, u8 attempts,
 static void cec_pin_adap_status(struct cec_adapter *adap,
 				       struct seq_file *file)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	seq_printf(file, "state: %s\n", states[pin->state].name);
 	seq_printf(file, "tx_bit: %d\n", pin->tx_bit);
@@ -1310,7 +1310,7 @@ static void cec_pin_adap_status(struct cec_adapter *adap,
 static int cec_pin_adap_monitor_all_enable(struct cec_adapter *adap,
 						  bool enable)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	pin->monitor_all = enable;
 	return 0;
@@ -1318,20 +1318,19 @@ static int cec_pin_adap_monitor_all_enable(struct cec_adapter *adap,
 
 static void cec_pin_adap_free(struct cec_adapter *adap)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	if (pin->kthread)
 		kthread_stop(pin->kthread);
 	pin->kthread = NULL;
 	if (pin->ops->free)
 		pin->ops->free(adap);
-	adap->pin = NULL;
 	kfree(pin);
 }
 
 static int cec_pin_received(struct cec_adapter *adap, struct cec_msg *msg)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	if (pin->ops->received && !adap->devnode.unregistered)
 		return pin->ops->received(adap, msg);
@@ -1340,14 +1339,13 @@ static int cec_pin_received(struct cec_adapter *adap, struct cec_msg *msg)
 
 void cec_pin_changed(struct cec_adapter *adap, bool value)
 {
-	struct cec_pin *pin = adap->pin;
+	struct cec_pin *pin = to_cec_pin(adap);
 
 	cec_pin_update(pin, value, false);
 	if (!value && (adap->is_configuring || adap->is_configured ||
 		       adap->monitor_all_cnt || !adap->monitor_pin_cnt))
 		atomic_set(&pin->work_irq_change, CEC_PIN_IRQ_DISABLE);
 }
-EXPORT_SYMBOL_GPL(cec_pin_changed);
 
 static const struct cec_adap_ops cec_pin_adap_ops = {
 	.adap_enable = cec_pin_adap_enable,
@@ -1372,6 +1370,7 @@ struct cec_adapter *cec_pin_allocate_adapter(const struct cec_pin_ops *pin_ops,
 	if (pin == NULL)
 		return ERR_PTR(-ENOMEM);
 	pin->ops = pin_ops;
+	pin->adap_ops = cec_pin_adap_ops;
 	atomic_set(&pin->work_pin_num_events, 0);
 	hrtimer_setup(&pin->timer, cec_pin_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	init_waitqueue_head(&pin->kthread_waitq);
@@ -1380,7 +1379,7 @@ struct cec_adapter *cec_pin_allocate_adapter(const struct cec_pin_ops *pin_ops,
 	pin->tx_glitch_low_usecs = CEC_TIM_GLITCH_DEFAULT;
 	pin->tx_glitch_high_usecs = CEC_TIM_GLITCH_DEFAULT;
 
-	adap = cec_allocate_adapter(&cec_pin_adap_ops, priv, name,
+	adap = cec_allocate_adapter(&pin->adap_ops, priv, name,
 			    caps | CEC_CAP_MONITOR_ALL | CEC_CAP_MONITOR_PIN,
 			    CEC_MAX_LOG_ADDRS);
 
@@ -1389,9 +1388,7 @@ struct cec_adapter *cec_pin_allocate_adapter(const struct cec_pin_ops *pin_ops,
 		return adap;
 	}
 
-	adap->pin = pin;
 	pin->adap = adap;
 	cec_pin_update(pin, cec_pin_high(pin), true);
 	return adap;
 }
-EXPORT_SYMBOL_GPL(cec_pin_allocate_adapter);

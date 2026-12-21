@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+#
+# Lima VM that builds and boot-tests the image on an Apple Silicon Mac.
+# Created and driven by ./build; no need to start it by hand. The guest is
+# arm64 like the Pi, so the image's own programs run natively in a chroot.
+
+base: template:debian-13
+vmType: vz
+arch: aarch64
+cpus: 6
+memory: 6GiB
+disk: 30GiB
+mountType: virtiofs
+# ./build mounts the repo (writable) with --mount-only.
+mounts: []
+containerd:
+  system: false
+  user: false
+provision:
+  - mode: system
+    script: |
+      #!/bin/sh
+      set -eu
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y --no-install-recommends \
+        device-tree-compiler dosfstools e2fsprogs fdisk gpiod kmod mtools \
+        python3 qemu-system-arm xz-utils

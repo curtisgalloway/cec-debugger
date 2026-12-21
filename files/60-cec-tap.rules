@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+#
+# The tap can transmit, so only root may open it. Without this rule Raspberry
+# Pi OS lets the whole "video" group open every CEC device.
+SUBSYSTEM=="cec", KERNELS=="cec-tap", OWNER="root", GROUP="root", MODE="0600"

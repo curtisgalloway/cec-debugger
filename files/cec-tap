@@ -1,0 +1,367 @@
+#!/usr/bin/python3 -I
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+"""Watch or record HDMI-CEC traffic on the passive GPIO tap.
+
+  sudo cec-tap watch                 decode traffic live, Ctrl-C to stop
+  sudo cec-tap record 60 trace.pin   save 60 seconds of pin timing
+  cec-tap decode trace.pin           decode a saved trace, no Pi needed
+  sudo cec-tap doctor                check the driver, adapter and wiring
+
+Only cec-ctl's pin-monitoring mode is used. Nothing here transmits, claims a
+logical address or sets a physical address.
+
+Exit status:
+  0    success (for watch: stopped with Ctrl-C)
+  1    recorded, but the bus was silent; the trace is kept
+  2    usage error, including an output file that already exists
+  3    tap adapter, driver or cec-ctl missing, ambiguous or misconfigured
+  10   needs root; run again with sudo
+  100  cec-ctl could not start monitoring, or stopped early
+"""
+
+import argparse
+import dataclasses
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import time
+
+VERSION = "1.0"
+NODE = "cec-tap"  # device tree node name, from cec-tap.dts
+DRIVER = "cec-gpio"
+
+EXIT_OK = 0
+EXIT_SILENT = 1
+EXIT_USAGE = 2
+EXIT_MISSING = 3
+EXIT_NEEDS_ROOT = 10
+EXIT_MONITOR = 100
+
+# From <linux/cec.h>. All three only read state.
+CEC_ADAP_G_CAPS = 0xC04C6100  # _IOWR('a', 0, struct cec_caps)
+CEC_ADAP_G_LOG_ADDRS = 0x805C6103  # _IOR('a', 3, struct cec_log_addrs)
+CEC_CAP_MONITOR_PIN = 1 << 7
+CAPS_FORMAT = "32s32sIII"
+LOG_ADDRS_SIZE = 92
+
+SKILL = f"""---
+name: cec-tap
+description: Capture and decode HDMI-CEC traffic with the passive tap on a \
+Raspberry Pi Zero 2 W. Use to watch the bus live, save a timing trace, or \
+decode one.
+---
+
+cec-tap {VERSION}
+{__doc__}
+Run `cec-tap doctor` first when anything fails. Decoded traffic goes to
+stdout, cec-tap's own messages to stderr. `record` never overwrites a file.
+`decode` also works on any Linux machine with cec-ctl (package v4l-utils).
+"""
+
+
+class TapError(Exception):
+    """A problem to report to the user, with the exit status to use."""
+
+    def __init__(self, message: str, status: int = EXIT_MISSING):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclasses.dataclass(frozen=True)
+class Adapter:
+    """One CEC adapter as sysfs describes it."""
+
+    name: str  # cecN; N depends on probe order
+    driver: str
+    node: str  # device tree node name
+
+    @property
+    def is_tap(self) -> bool:
+        return self.driver == DRIVER and self.node == NODE
+
+    def __str__(self) -> str:
+        return f"/dev/{self.name} (driver {self.driver}, node {self.node})"
+
+
+def _link_name(path: Path) -> str:
+    return path.resolve().name if path.is_symlink() else "none"
+
+
+def list_adapters(sysfs: Path) -> list[Adapter]:
+    """Lists every CEC adapter, identified by the device that provides it."""
+    adapters = []
+    for entry in sorted((sysfs / "bus/cec/devices").glob("cec*")):
+        parent = entry.resolve().parent
+        adapters.append(
+            Adapter(
+                name=entry.name,
+                driver=_link_name(parent / "driver"),
+                node=_link_name(parent / "of_node"),
+            )
+        )
+    return adapters
+
+
+def explain_missing(sysfs: Path) -> str:
+    """Says which step between the boot config and the adapter failed."""
+    if not (sysfs / "firmware/devicetree/base" / NODE).is_dir():
+        return (
+            "the overlay is not loaded. Check for dtoverlay=cec-tap in "
+            "/boot/firmware/config.txt and overlays/cec-tap.dtbo beside it, "
+            "then reboot."
+        )
+    if not (sysfs / "bus/platform/drivers" / DRIVER).is_dir():
+        return (
+            f"the {DRIVER} driver is not loaded for kernel {os.uname().release}. "
+            f"Try: sudo modprobe {DRIVER}. If it is not found, this kernel "
+            "package has no driver; see the README, 'Missing driver'."
+        )
+    return (
+        "the driver is loaded but did not attach, most often because GPIO 6 is "
+        "already in use. Check: sudo dmesg | grep -i -e cec -e gpio, and "
+        "sudo cat /sys/kernel/debug/gpio"
+    )
+
+
+def find_tap(sysfs: Path) -> Adapter:
+    """Returns the tap, never guessing from the device number."""
+    adapters = list_adapters(sysfs)
+    taps = [a for a in adapters if a.is_tap]
+    if len(taps) == 1:
+        return taps[0]
+    seen = "\n".join(f"  {a}" for a in adapters) or "  none"
+    if taps:
+        problem = f"{len(taps)} adapters match the tap; expected one."
+    else:
+        problem = f"no tap adapter: {explain_missing(sysfs)}"
+    raise TapError(f"{problem}\nCEC adapters found:\n{seen}")
+
+
+def check_state(device: str, caps: int, log_addr_mask: int) -> None:
+    """Refuses an adapter that cannot monitor pins or has joined the bus."""
+    if not caps & CEC_CAP_MONITOR_PIN:
+        raise TapError(f"{device} does not support pin monitoring.")
+    if log_addr_mask:
+        raise TapError(
+            f"{device} has claimed logical addresses (mask {log_addr_mask:#06x}), "
+            "so it is not passive. Some other program configured it; stop that "
+            "program and reboot."
+        )
+
+
+def query_device(device: str) -> tuple[int, int]:
+    """Reads the capabilities and the claimed logical address mask."""
+    try:
+        fd = os.open(device, os.O_RDWR | os.O_CLOEXEC)
+    except PermissionError as e:
+        raise TapError(f"{device} needs root; use sudo.", EXIT_NEEDS_ROOT) from e
+    except OSError as e:
+        raise TapError(f"cannot open {device}: {e.strerror}") from e
+    try:
+        caps = bytearray(struct.calcsize(CAPS_FORMAT))
+        fcntl.ioctl(fd, CEC_ADAP_G_CAPS, caps)
+        addrs = bytearray(LOG_ADDRS_SIZE)
+        fcntl.ioctl(fd, CEC_ADAP_G_LOG_ADDRS, addrs)
+    except OSError as e:
+        raise TapError(f"cannot query {device}: {e.strerror}") from e
+    finally:
+        os.close(fd)
+    return struct.unpack(CAPS_FORMAT, caps)[3], struct.unpack_from("H", addrs, 4)[0]
+
+
+def need_cec_ctl() -> str:
+    path = shutil.which("cec-ctl")
+    if not path:
+        raise TapError("cec-ctl is not installed (package v4l-utils).")
+    return path
+
+
+def open_tap() -> str:
+    """Finds and checks the tap; returns its device path."""
+    if os.geteuid() != 0:
+        raise TapError("needs root; run it again with sudo.", EXIT_NEEDS_ROOT)
+    tap = find_tap(Path("/sys"))
+    device = f"/dev/{tap.name}"
+    check_state(device, *query_device(device))
+    print(f"cec-tap: using {tap}", file=sys.stderr)
+    return device
+
+
+def run_monitor(command: list[str]) -> bool:
+    """Runs cec-ctl; returns whether the user stopped it with Ctrl-C."""
+    with subprocess.Popen(command) as process:
+        try:
+            process.wait()
+            return False
+        except KeyboardInterrupt:
+            process.wait()
+            return True
+
+
+def watch() -> int:
+    command = [need_cec_ctl(), "-d", open_tap(), "--monitor-pin"]
+    # cec-ctl exits 0 even when it cannot start monitoring, so any exit that
+    # the user did not ask for is a failure.
+    if run_monitor(command):
+        return EXIT_OK
+    raise TapError("cec-ctl stopped by itself; see its message above.", EXIT_MONITOR)
+
+
+@dataclasses.dataclass(frozen=True)
+class TraceSummary:
+    """What a saved trace holds."""
+
+    complete_header: bool
+    levels: tuple[int, ...]  # bus level per event: 0 low, 1 high
+    dropped: int
+
+    @property
+    def edges(self) -> int:
+        return sum(a != b for a, b in zip(self.levels, self.levels[1:]))
+
+
+def summarize(text: str) -> TraceSummary:
+    levels = []
+    dropped = 0
+    for line in text.splitlines():
+        fields = line.split()
+        if line.startswith("#") or len(fields) < 2:
+            continue
+        event = int(fields[1], 16)
+        dropped += bool(event & 0x10000)
+        if event & 0xFFFF in (0, 1):
+            levels.append(event & 0xFFFF)
+    return TraceSummary("# phys_addr" in text, tuple(levels), dropped)
+
+
+def record(seconds: int, output: Path) -> int:
+    cec_ctl = need_cec_ctl()
+    device = open_tap()
+    # cec-ctl would silently truncate an existing file, so create it here.
+    try:
+        fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError as e:
+        raise TapError(f"{output} already exists; pick a new name.", EXIT_USAGE) from e
+    except OSError as e:
+        raise TapError(f"cannot create {output}: {e.strerror}", EXIT_USAGE) from e
+    if "SUDO_UID" in os.environ:
+        os.fchown(fd, int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"]))
+    os.close(fd)
+
+    start = time.monotonic()
+    stopped = run_monitor(
+        [cec_ctl, "-d", device, "--monitor-pin", "--monitor-time", str(seconds)]
+        + ["--store-pin", str(output)]
+    )
+    elapsed = time.monotonic() - start
+
+    summary = summarize(output.read_text(encoding="ascii"))
+    if not summary.complete_header:
+        output.unlink()
+        raise TapError("cec-ctl did not start recording; see above.", EXIT_MONITOR)
+    print(
+        f"cec-tap: {output}: {summary.edges} bus edges in {elapsed:.0f} s",
+        file=sys.stderr,
+    )
+    if summary.dropped:
+        print(
+            f"cec-tap: warning: the kernel dropped events {summary.dropped} times; "
+            "the trace has gaps.",
+            file=sys.stderr,
+        )
+    # cec-ctl counts whole seconds, so it can finish up to a second early.
+    if not stopped and elapsed < seconds - 2:
+        raise TapError("cec-ctl stopped early; the trace is partial.", EXIT_MONITOR)
+    if not summary.edges:
+        stuck = summary.levels and summary.levels[-1] == 0
+        print(
+            "cec-tap: the bus was "
+            + (
+                "held low the whole time: check for a short, or swapped wires."
+                if stuck
+                else "silent. That does not prove the tap works: press a remote "
+                "button that makes the TV and source talk, and record again."
+            ),
+            file=sys.stderr,
+        )
+        return EXIT_SILENT
+    print(f"cec-tap: decode it with: cec-tap decode {output}", file=sys.stderr)
+    return EXIT_OK
+
+
+def decode(trace: Path) -> int:
+    if not trace.is_file():
+        raise TapError(f"no such file: {trace}", EXIT_USAGE)
+    result = subprocess.run([need_cec_ctl(), "--analyze-pin", str(trace)], check=False)
+    if result.returncode:
+        raise TapError(f"cec-ctl could not decode {trace}.", EXIT_USAGE)
+    return EXIT_OK
+
+
+def doctor() -> int:
+    print(f"ok: cec-ctl at {need_cec_ctl()}")
+    device = open_tap()
+    print(f"ok: {device} is the tap, can monitor pins, and claims no address")
+    others = [a for a in list_adapters(Path("/sys")) if not a.is_tap]
+    for adapter in others:
+        print(f"note: ignoring {adapter}")
+    print("not checked: wiring. Run 'record' while pressing a remote button.")
+    return EXIT_OK
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise ValueError(text)
+    return value
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cec-tap",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action="version", version=f"cec-tap {VERSION}")
+    parser.add_argument(
+        "--skill", action="store_true", help="print usage notes for coding agents"
+    )
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("watch", help="decode traffic live")
+    sub = commands.add_parser("record", help="save a timing trace")
+    sub.add_argument("seconds", type=positive_int)
+    sub.add_argument("output", type=Path)
+    sub = commands.add_parser("decode", help="decode a saved trace")
+    sub.add_argument("trace", type=Path)
+    commands.add_parser("doctor", help="check the driver and adapter")
+    args = parser.parse_args(argv)
+    if not args.skill and not args.command:
+        parser.error("choose a command: watch, record, decode or doctor")
+    return args
+
+
+def main(argv: list[str]) -> int:
+    args = parse_args(argv)
+    if args.skill:
+        print(SKILL)
+        return EXIT_OK
+    try:
+        if args.command == "watch":
+            return watch()
+        if args.command == "record":
+            return record(args.seconds, args.output)
+        if args.command == "decode":
+            return decode(args.trace)
+        return doctor()
+    except TapError as e:
+        print(f"cec-tap: {e}", file=sys.stderr)
+        return e.status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

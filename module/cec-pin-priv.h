@@ -177,6 +177,8 @@ enum cec_pin_state {
 
 struct cec_pin {
 	struct cec_adapter		*adap;
+	/* Out of tree: this adapter's own copy of its ops, see to_cec_pin() */
+	struct cec_adap_ops		adap_ops;
 	const struct cec_pin_ops	*ops;
 	struct task_struct		*kthread;
 	wait_queue_head_t		kthread_waitq;
@@ -246,6 +248,19 @@ struct cec_pin {
 	u8				error_inj_args[CEC_ERROR_INJ_OP_ANY + 1][CEC_ERROR_INJ_NUM_ARGS];
 #endif
 };
+
+/*
+ * Out of tree: upstream uses adap->pin, a field that exists only when the CEC
+ * core is built with CONFIG_CEC_PIN, which the packaged kernel is not. Each
+ * adapter instead gets a private copy of its ops inside struct cec_pin, so
+ * adap->ops leads back to it. The lifetime is the same as upstream: the core
+ * last uses adap->ops when it calls adap_free, which frees the cec_pin.
+ */
+static inline struct cec_pin *to_cec_pin(const struct cec_adapter *adap)
+{
+	return container_of((struct cec_adap_ops *)adap->ops,
+			    struct cec_pin, adap_ops);
+}
 
 void cec_pin_start_timer(struct cec_pin *pin);
 

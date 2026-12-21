@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the cec-tap helper, using fake sysfs trees. Runs anywhere."""
+
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HELPER = Path(__file__).parent.parent / "files/cec-tap"
+
+
+def _load():
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("cec_tap", str(HELPER))
+    spec = importlib.util.spec_from_loader("cec_tap", loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["cec_tap"] = module
+    loader.exec_module(module)
+    return module
+
+
+cec_tap = _load()
+HDMI = ("vc4_hdmi", "hdmi@7e902000")
+TAP = ("cec-gpio", "cec-tap")
+
+
+class SelectionTest(unittest.TestCase):
+    """Adapter selection must depend on identity, never on numbering."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.sysfs = Path(tmp.name)
+        (self.sysfs / "bus/cec/devices").mkdir(parents=True)
+
+    def add(self, number, driver, node):
+        device = self.sysfs / f"devices/platform/{node}-{number}"
+        (device / f"cec{number}").mkdir(parents=True)
+        drivers = self.sysfs / "bus/platform/drivers" / driver
+        drivers.mkdir(parents=True, exist_ok=True)
+        of_node = self.sysfs / "firmware/devicetree/base" / node
+        of_node.mkdir(parents=True, exist_ok=True)
+        (device / "driver").symlink_to(drivers)
+        (device / "of_node").symlink_to(of_node)
+        link = self.sysfs / f"bus/cec/devices/cec{number}"
+        link.symlink_to(device / f"cec{number}")
+
+    def assert_fails(self, text):
+        with self.assertRaises(cec_tap.TapError) as caught:
+            cec_tap.find_tap(self.sysfs)
+        self.assertEqual(caught.exception.status, cec_tap.EXIT_MISSING)
+        self.assertIn(text, str(caught.exception))
+
+    def test_native_hdmi_first(self):
+        self.add(0, *HDMI)
+        self.add(1, *TAP)
+        self.assertEqual(cec_tap.find_tap(self.sysfs).name, "cec1")
+
+    def test_numbers_swapped(self):
+        self.add(0, *TAP)
+        self.add(1, *HDMI)
+        self.assertEqual(cec_tap.find_tap(self.sysfs).name, "cec0")
+
+    def test_other_cec_gpio_adapter_is_not_the_tap(self):
+        self.add(0, "cec-gpio", "other-cec")
+        self.add(1, *TAP)
+        self.assertEqual(cec_tap.find_tap(self.sysfs).name, "cec1")
+
+    def test_overlay_missing(self):
+        self.add(0, *HDMI)
+        self.assert_fails("overlay is not loaded")
+        self.assert_fails("/dev/cec0 (driver vc4_hdmi")
+
+    def test_driver_missing(self):
+        (self.sysfs / "firmware/devicetree/base/cec-tap").mkdir(parents=True)
+        self.assert_fails("driver is not loaded")
+
+    def test_gpio_conflict(self):
+        (self.sysfs / "firmware/devicetree/base/cec-tap").mkdir(parents=True)
+        (self.sysfs / "bus/platform/drivers/cec-gpio").mkdir(parents=True)
+        self.assert_fails("did not attach")
+
+    def test_ambiguous(self):
+        self.add(0, *TAP)
+        self.add(1, *TAP)
+        self.assert_fails("2 adapters match")
+
+
+class StateTest(unittest.TestCase):
+
+    def test_accepts_unconfigured_pin_monitor(self):
+        cec_tap.check_state("/dev/cec1", cec_tap.CEC_CAP_MONITOR_PIN, 0)
+
+    def test_rejects_missing_capability(self):
+        with self.assertRaisesRegex(cec_tap.TapError, "pin monitoring"):
+            cec_tap.check_state("/dev/cec1", 0, 0)
+
+    def test_rejects_claimed_address(self):
+        with self.assertRaisesRegex(cec_tap.TapError, "0x0010"):
+            cec_tap.check_state("/dev/cec1", cec_tap.CEC_CAP_MONITOR_PIN, 0x10)
+
+
+HEADER = "# cec-ctl --store-pin\n# version 1\n# phys_addr f.f.f.f\n"
+
+
+class RecordTest(unittest.TestCase):
+    """record() against a stand-in for cec-ctl."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.output = Path(tmp.name) / "trace.pin"
+        for name, value in (
+            ("need_cec_ctl", "cec-ctl"),
+            ("open_tap", "/dev/cec1"),
+        ):
+            patcher = mock.patch.object(cec_tap, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def record(self, trace, seconds=1):
+        def fake(command):
+            self.command = command
+            self.output.write_text(trace)
+            return False
+
+        with mock.patch.object(cec_tap, "run_monitor", side_effect=fake):
+            return cec_tap.record(seconds, self.output)
+
+    def test_traffic(self):
+        trace = HEADER + "1.0 0x1\n2.0 0x0\n2.1 0x1\n"
+        self.assertEqual(self.record(trace), cec_tap.EXIT_OK)
+        self.assertEqual(
+            self.command,
+            ["cec-ctl", "-d", "/dev/cec1", "--monitor-pin", "--monitor-time", "1"]
+            + ["--store-pin", str(self.output)],
+        )
+
+    def test_silent_bus_is_not_success(self):
+        self.assertEqual(self.record(HEADER + "1.0 0x1\n"), cec_tap.EXIT_SILENT)
+        self.assertTrue(self.output.exists())
+
+    def test_monitor_never_started(self):
+        with self.assertRaises(cec_tap.TapError) as caught:
+            self.record("")
+        self.assertEqual(caught.exception.status, cec_tap.EXIT_MONITOR)
+        self.assertFalse(self.output.exists())
+
+    def test_stopped_early(self):
+        with self.assertRaisesRegex(cec_tap.TapError, "partial"):
+            self.record(HEADER + "1.0 0x1\n2.0 0x0\n", seconds=60)
+        self.assertTrue(self.output.exists())
+
+    def test_never_overwrites(self):
+        self.output.write_text("precious")
+        with self.assertRaises(cec_tap.TapError) as caught:
+            self.record(HEADER)
+        self.assertEqual(caught.exception.status, cec_tap.EXIT_USAGE)
+        self.assertEqual(self.output.read_text(), "precious")
+
+    def test_dropped_events_counted(self):
+        summary = cec_tap.summarize(HEADER + "1.0 0x1\n2.0 0x10000\n")
+        self.assertEqual((summary.dropped, summary.edges), (1, 1))
+
+
+class CommandLineTest(unittest.TestCase):
+
+    def test_needs_root(self):
+        with mock.patch.object(os, "geteuid", return_value=1000):
+            with mock.patch.object(cec_tap, "need_cec_ctl"):
+                self.assertEqual(cec_tap.main(["watch"]), cec_tap.EXIT_NEEDS_ROOT)
+
+    def test_decode_missing_file(self):
+        self.assertEqual(cec_tap.main(["decode", "/nonexistent"]), cec_tap.EXIT_USAGE)
+
+
+if __name__ == "__main__":
+    unittest.main()
