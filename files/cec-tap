@@ -6,7 +6,12 @@
   sudo cec-tap watch                 decode traffic live, Ctrl-C to stop
   sudo cec-tap record 60 trace.pin   save 60 seconds of pin timing
   cec-tap decode trace.pin           decode a saved trace, no Pi needed
+  cec-tap decode --raw trace.pin     decode it without the ringing filter
   sudo cec-tap doctor                check the driver, adapter and wiring
+
+decode first removes pulses shorter than 100 us, which are ringing on slow
+rising edges; the shortest real CEC pulse is about 400 us. watch decodes live
+and cannot filter, so on a noisy bus use record, then decode.
 
 Only cec-ctl's pin-monitoring mode is used. Nothing here transmits, claims a
 logical address or sets a physical address.
@@ -29,6 +34,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 VERSION = "1.0"
@@ -48,6 +54,9 @@ CEC_ADAP_G_LOG_ADDRS = 0x805C6103  # _IOR('a', 3, struct cec_log_addrs)
 CEC_CAP_MONITOR_PIN = 1 << 7
 CAPS_FORMAT = "32s32sIII"
 LOG_ADDRS_SIZE = 92
+
+# Shorter pulses are ringing, not CEC: the shortest real one is a 0.4 ms low.
+GLITCH_SECONDS = 100e-6
 
 SKILL = f"""---
 name: cec-tap
@@ -205,6 +214,11 @@ def run_monitor(command: list[str]) -> bool:
 
 def watch() -> int:
     command = [need_cec_ctl(), "-d", open_tap(), "--monitor-pin"]
+    print(
+        "cec-tap: live decoding has no ringing filter; if many bits warn "
+        "'too short', use record, then decode.",
+        file=sys.stderr,
+    )
     # cec-ctl exits 0 even when it cannot start monitoring, so any exit that
     # the user did not ask for is a failure.
     if run_monitor(command):
@@ -294,10 +308,51 @@ def record(seconds: int, output: Path) -> int:
     return EXIT_OK
 
 
-def decode(trace: Path) -> int:
+def deglitch(text: str) -> tuple[str, int]:
+    """Removes pulses shorter than GLITCH_SECONDS; returns the trace and count.
+
+    A pulse is two edges closer together than the limit. Both go, so the level
+    carries on as before it, and later edges are judged against the earlier
+    surviving edge. Headers, state lines and repeated levels (cec-ctl's idle
+    markers) are kept as they are.
+    """
+    lines: list[str] = []
+    edges: list[tuple[float, int, int]] = []  # time, level, index in lines
+    removed = 0
+    for line in text.splitlines(keepends=True):
+        fields = line.split()
+        if line.startswith("#") or len(fields) != 2:
+            lines.append(line)
+            continue
+        when, level = float(fields[0]), int(fields[1], 16) & 1
+        changed = not edges or level != edges[-1][1]
+        if changed and len(edges) > 1 and when - edges[-1][0] < GLITCH_SECONDS:
+            lines[edges.pop()[2]] = ""
+            removed += 1
+            continue
+        if changed:
+            edges.append((when, level, len(lines)))
+        lines.append(line)
+    return "".join(lines), removed
+
+
+def decode(trace: Path, raw: bool = False) -> int:
     if not trace.is_file():
         raise TapError(f"no such file: {trace}", EXIT_USAGE)
-    result = subprocess.run([need_cec_ctl(), "--analyze-pin", str(trace)], check=False)
+    cec_ctl = need_cec_ctl()
+    with tempfile.NamedTemporaryFile("w", suffix=".pin", encoding="ascii") as clean:
+        source = str(trace)
+        if not raw:
+            text, removed = deglitch(trace.read_text(encoding="ascii"))
+            clean.write(text)
+            clean.flush()
+            source = clean.name
+            print(
+                f"cec-tap: removed {removed} pulses shorter than "
+                f"{GLITCH_SECONDS * 1e6:.0f} us (ringing); --raw keeps them",
+                file=sys.stderr,
+            )
+        result = subprocess.run([cec_ctl, "--analyze-pin", source], check=False)
     if result.returncode:
         raise TapError(f"cec-ctl could not decode {trace}.", EXIT_USAGE)
     return EXIT_OK
@@ -338,6 +393,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     sub.add_argument("output", type=Path)
     sub = commands.add_parser("decode", help="decode a saved trace")
     sub.add_argument("trace", type=Path)
+    sub.add_argument(
+        "--raw", action="store_true", help="keep pulses under 100 us (no filter)"
+    )
     commands.add_parser("doctor", help="check the driver and adapter")
     args = parser.parse_args(argv)
     if not args.skill and not args.command:
@@ -356,7 +414,7 @@ def main(argv: list[str]) -> int:
         if args.command == "record":
             return record(args.seconds, args.output)
         if args.command == "decode":
-            return decode(args.trace)
+            return decode(args.trace, args.raw)
         return doctor()
     except TapError as e:
         print(f"cec-tap: {e}", file=sys.stderr)

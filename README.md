@@ -17,7 +17,18 @@ sudo cec-tap doctor                # check the driver and adapter
 
 `record` never overwrites a file. It exits with status 1 if the bus was silent.
 `cec-tap --help` lists every exit status. On another Linux machine, decode a
-trace with `cec-ctl --analyze-pin trace.pin` (package `v4l-utils`).
+trace with `cec-tap decode` or `cec-ctl --analyze-pin trace.pin` (package
+`v4l-utils`); only `cec-tap decode` filters ringing.
+
+**Ringing.** With the tap on a TV's spare HDMI port, the first real capture
+showed pulses of 3 to 55 µs on almost every rising edge once the TV and its
+devices were active: the released wire rises slowly and crosses the Pi's input
+threshold several times. Raw, `cec-ctl` turned them into thousands of "too
+short" warnings and garbage frames. `decode` removes every pulse under 100 µs
+first (the shortest real CEC pulse is a 0.4 ms low); on that trace it recovered
+38 clean messages and no unknown frames. `decode --raw` skips the filter.
+`watch` decodes live and cannot filter, so on a noisy bus use `record`, then
+`decode`.
 
 **Terms.** *CEC*: the one-wire bus HDMI devices use to send each other remote
 control and power commands. *Adapter*: a CEC port as Linux sees it,
@@ -135,8 +146,17 @@ The hardware can transmit, so the design avoids every path that does:
 `cec-tap` in QEMU with the Zero 2 W device tree. Simulated CEC frames decode
 live and from the saved trace, and the driver never pulls the simulated bus low.
 
-Not tested: the wiring, GPIO 6 reading a real signal, timing accuracy on real
-hardware, and flashing. Those need the Pi.
+On the Pi (2026-12-21), with the tap in a TV's spare HDMI port: the image
+flashed and booted, `doctor` passed, and a 30-second `record` while switching
+inputs captured a real bus with a TV, a playback device and an audio system.
+Before the TV came on, bits measured 0.61 + 1.82 ms and 1.51 + 0.92 ms, within
+a few µs of the CEC nominal values. A read-only poll of the GPIO level register,
+bypassing the driver, saw the same short-pulse rate as the driver did, so the
+ringing is on the wire, not in the driver. With the filter, `decode` recovered
+38 messages with no unknown frames.
+
+Not tested: `watch` on a noisy bus (it has no filter), the tap wired inline
+instead of on a spare port, and buses other than this one.
 
 ## License
 

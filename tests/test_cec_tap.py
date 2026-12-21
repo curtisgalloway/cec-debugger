@@ -168,6 +168,81 @@ class RecordTest(unittest.TestCase):
         self.assertEqual((summary.dropped, summary.edges), (1, 1))
 
 
+def _trace(*pulses, start=100.0):
+    """Builds trace lines from (level, microseconds) pulses."""
+    lines, when = [], start
+    for level, usecs in pulses:
+        lines.append(f"{when:.6f} 0x{level}\n")
+        when += usecs / 1e6
+    lines.append(f"{when:.6f} 0x1\n")
+    return lines
+
+
+def _pulses(text):
+    events = [line.split() for line in text.splitlines() if line[:1].isdigit()]
+    return [
+        (int(a[1], 16), round((float(b[0]) - float(a[0])) * 1e6))
+        for a, b in zip(events, events[1:])
+    ]
+
+
+class DeglitchTest(unittest.TestCase):
+    """The ringing filter drops short pulses and nothing else."""
+
+    def test_clean_trace_unchanged(self):
+        text = (Path(__file__).parent / "data/simulated.pin").read_text()
+        self.assertEqual(cec_tap.deglitch(text), (text, 0))
+
+    def test_header_and_state_lines_kept(self):
+        text = HEADER + "99.0 0x10 0xffff 0x0000\n" + "".join(_trace((0, 600)))
+        self.assertEqual(cec_tap.deglitch(text), (text, 0))
+
+    def test_ringing_on_rising_edge_removed(self):
+        # Seen on a real bus: a "0" bit whose release rings, L1591 H55 L5 H749.
+        text = "".join(
+            _trace((1, 5000), (0, 1591), (1, 55), (0, 5), (1, 749), (0, 600))
+        )
+        clean, removed = cec_tap.deglitch(text)
+        self.assertEqual(removed, 1)
+        self.assertEqual(_pulses(clean), [(1, 5000), (0, 1651), (1, 749), (0, 600)])
+
+    def test_repeated_ringing_removed(self):
+        # Also seen: H5 L7 H45 L8 H754 after a low.
+        text = "".join(
+            _trace((1, 5000), (0, 1580), (1, 5), (0, 7), (1, 45), (0, 8), (1, 754))
+        )
+        clean, removed = cec_tap.deglitch(text)
+        self.assertEqual(removed, 2)
+        self.assertEqual(_pulses(clean), [(1, 5000), (0, 1645), (1, 754)])
+
+    def test_shortest_real_pulse_kept(self):
+        text = "".join(_trace((1, 5000), (0, 400), (1, 2000)))
+        self.assertEqual(cec_tap.deglitch(text), (text, 0))
+
+    def test_decode_filters_unless_raw(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        trace = Path(tmp.name) / "t.pin"
+        trace.write_text("".join(_trace((1, 5000), (0, 600), (1, 9), (0, 3), (1, 900))))
+        seen = []
+
+        def fake_run(command, check):  # pylint: disable=unused-argument
+            seen.append(Path(command[-1]).read_text())
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(
+            cec_tap, "need_cec_ctl", return_value="cec-ctl"
+        ), mock.patch.object(
+            cec_tap.subprocess, "run", side_effect=fake_run
+        ), mock.patch(
+            "sys.stderr"
+        ):
+            self.assertEqual(cec_tap.main(["decode", str(trace)]), cec_tap.EXIT_OK)
+            self.assertEqual(cec_tap.main(["decode", "--raw", str(trace)]), 0)
+        self.assertEqual(len(_pulses(seen[0])), 3)
+        self.assertEqual(seen[1], trace.read_text())
+
+
 class CommandLineTest(unittest.TestCase):
 
     def test_needs_root(self):
