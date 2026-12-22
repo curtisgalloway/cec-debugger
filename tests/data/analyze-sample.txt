@@ -1,0 +1,597 @@
+Physical Address:     f.f.f.f
+Logical Address Mask: 0x0000
+
+
+1395.309794: Event: State Change: PA: f.f.f.f, LA mask: 0x0000
+1399.845500: rx 0x0f ACK (broadcast): TV to All
+1399.869774: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1399.894048: rx 0x00 ACK (broadcast)
+1399.918321: rx 0xe0 ACK (broadcast)
+1399.942568: rx 0x91 EOM ACK (broadcast)
+
+Transmit from TV to all (0 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x00e091 (LG)
+
+1409.845854: rx 0x0f ACK (broadcast): TV to All
+1409.870128: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1409.894402: rx 0x00 ACK (broadcast)
+1409.918676: rx 0xe0 ACK (broadcast)
+1409.942922: rx 0x91 EOM ACK (broadcast)
+
+Transmit from TV to all (0 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x00e091 (LG)
+
+1412.835199: rx 0x45 ACK: Playback Device 1 to Audio System
+1412.859205: rx 0x7d EOM ACK: GIVE_SYSTEM_AUDIO_MODE_STATUS
+
+1412.872257: signal free time = 5.4 bit periods
+1412.902142: rx 0x54 ACK: Audio System to Playback Device 1
+1412.927418: rx 0x7e ACK: SYSTEM_AUDIO_MODE_STATUS
+1412.952568: rx 0x00 EOM ACK
+
+Transmit from Audio System to Playback Device 1 (5 to 4):
+SYSTEM_AUDIO_MODE_STATUS (0x7e):
+	sys-aud-status: off (0x00)
+
+1412.964622: signal free time = 5.0 bit periods
+1412.993126: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1413.017132: rx 0x90 ACK (broadcast): REPORT_POWER_STATUS
+1413.041136: rx 0x00 EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+REPORT_POWER_STATUS (0x90):
+	pwr-state: on (0x00)
+
+1413.098008: rx 0x40 ACK: Playback Device 1 to TV
+1413.122012: rx 0x04 EOM ACK: IMAGE_VIEW_ON
+
+1413.178544: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1413.202548: rx 0x82 ACK (broadcast): ACTIVE_SOURCE
+1413.226552: rx 0x10 ACK (broadcast)
+1413.251244: rx 0x00 EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+ACTIVE_SOURCE (0x82):
+	phys-addr: 1.0.0.0
+
+1413.306735: rx 0x40 ACK: Playback Device 1 to TV
+1413.330738: rx 0x8e ACK: MENU_STATUS
+1413.354743: rx 0x00 EOM ACK
+
+Transmit from Playback Device 1 to TV (4 to 0):
+MENU_STATUS (0x8e):
+	menu-state: activated (0x00)
+
+1413.416000: rx 0x45 ACK: Playback Device 1 to Audio System
+1413.440011: rx 0x70 ACK: SYSTEM_AUDIO_MODE_REQUEST
+1413.464018: rx 0x10 ACK
+1413.488014: rx 0x00 EOM ACK
+
+Transmit from Playback Device 1 to Audio System (4 to 5):
+SYSTEM_AUDIO_MODE_REQUEST (0x70):
+	phys-addr: 1.0.0.0
+
+1413.548562: rx 0x50 ACK: Audio System to TV
+1413.575383: rx 0x8c EOM ACK: GIVE_DEVICE_VENDOR_ID
+
+1413.867568: rx 0x5f ACK (broadcast): Audio System to All
+1413.892749: rx 0x85 EOM ACK (broadcast): REQUEST_ACTIVE_SOURCE
+
+1413.909639: signal free time = 7.0 bit periods
+1413.938144: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1413.962149: rx 0x82 ACK (broadcast): ACTIVE_SOURCE
+1413.986152: rx 0x10 ACK (broadcast)
+1414.010901: rx 0x00 EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+ACTIVE_SOURCE (0x82):
+	phys-addr: 1.0.0.0
+
+1414.022081: signal free time = 4.7 bit periods
+1414.052049: rx 0x50 ACK: Audio System to TV
+1414.077396: rx 0x72 ACK: SET_SYSTEM_AUDIO_MODE
+1415.204705: rx 0x01 EOM ACK
+
+Transmit from Audio System to TV (5 to 0):
+SET_SYSTEM_AUDIO_MODE (0x72):
+	sys-aud-status: on (0x01)
+
+1415.208535: warn: low drive for 3.83 ms
+
+1415.301779: signal free time = 6.6 bit periods
+1415.331742: rx 0x50 ACK: Audio System to TV
+1415.358620: rx 0xc5 EOM ACK: TERMINATE_ARC
+
+1415.375020: signal free time = 6.8 bit periods
+1415.404838: rx 0x50 EOM ACK: Audio System to TV
+
+1417.048625: rx 0x50 EOM ACK: Audio System to TV
+
+1418.221445: rx 0x40 ACK: Playback Device 1 to TV
+1418.245450: rx 0x04 EOM ACK: IMAGE_VIEW_ON
+
+1418.356988: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1418.380994: rx 0x82 ACK (broadcast): ACTIVE_SOURCE
+1418.404996: rx 0x10 ACK (broadcast)
+1418.429001: rx 0x00 EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+ACTIVE_SOURCE (0x82):
+	phys-addr: 1.0.0.0
+
+1418.485115: rx 0x40 ACK: Playback Device 1 to TV
+1418.509118: rx 0x8e ACK: MENU_STATUS
+1418.534734: rx 0x00 EOM ACK
+
+Transmit from Playback Device 1 to TV (4 to 0):
+MENU_STATUS (0x8e):
+	menu-state: activated (0x00)
+
+1418.556150: signal free time = 8.9 bit periods
+1418.585361: rx 0x44 EOM NACK: Playback Device 1 to Playback Device 1
+
+1418.595329: signal free time = 4.2 bit periods
+1418.624510: rx 0x44 EOM NACK: Playback Device 1 to Playback Device 1
+
+1418.634444: signal free time = 4.1 bit periods
+1418.662949: rx 0x44 EOM NACK: Playback Device 1 to Playback Device 1
+
+1418.720039: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1418.744043: rx 0xa6 ACK (broadcast): REPORT_FEATURES
+1418.768048: rx 0x06 ACK (broadcast)
+1418.792052: rx 0x10 ACK (broadcast)
+1418.816057: rx 0x56 ACK (broadcast)
+1418.865967: rx 0x10 EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+REPORT_FEATURES (0xa6):
+	cec-version: version-2-0 (0x06)
+	all-device-types: playback (0x10)
+	rc-profile: 86 (0x56)
+	dev-features: has-deck-control (0x10)
+
+1418.869758: warn: low drive for 3.79 ms
+
+1419.013491: signal free time = 9.3 bit periods
+1419.041989: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1419.065992: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1419.089996: rx 0x00 ACK (broadcast)
+1419.114003: rx 0x10 ACK (broadcast)
+1419.138006: rx 0xfa EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x0010fa, 4346
+
+1419.195504: rx 0x40 EOM ACK: Playback Device 1 to TV
+
+1419.256393: rx 0x45 ACK: Playback Device 1 to Audio System
+1419.282031: rx 0x83 EOM ACK: GIVE_PHYSICAL_ADDR
+
+1419.293400: signal free time = 4.7 bit periods
+1419.323269: rx 0x5f ACK (broadcast): Audio System to All
+1419.348572: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+1419.373851: rx 0x20 ACK (broadcast)
+1419.399149: rx 0x00 ACK (broadcast)
+1419.424974: rx 0x05 EOM ACK (broadcast)
+
+Transmit from Audio System to all (5 to 15):
+REPORT_PHYSICAL_ADDR (0x84):
+	phys-addr: 2.0.0.0
+	prim-devtype: audiosystem (0x05)
+
+1419.436326: signal free time = 4.7 bit periods
+1419.464832: rx 0x40 ACK: Playback Device 1 to TV
+1419.488836: rx 0x83 EOM ACK: GIVE_PHYSICAL_ADDR
+
+1419.501944: signal free time = 5.5 bit periods
+1419.530718: rx 0x00 EOM NACK: TV to TV
+
+1419.542770: signal free time = 5.0 bit periods
+1419.571275: rx 0x40 ACK: Playback Device 1 to TV
+1419.595281: rx 0x8f EOM ACK: GIVE_DEVICE_POWER_STATUS
+
+1419.608389: signal free time = 5.5 bit periods
+1419.637190: rx 0x0f ACK (broadcast): TV to All
+1419.661464: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+
+1419.674131: warn: low drive for 5.39 ms
+
+1419.679458: signal free time = 2.2 bit periods
+1419.708260: rx 0x0f ACK (broadcast): TV to All
+1419.732533: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+1419.756808: rx 0x00 ACK (broadcast)
+1419.781080: rx 0x00 ACK (broadcast)
+1419.805327: rx 0x00 EOM ACK (broadcast)
+
+Transmit from TV to all (0 to 15):
+REPORT_PHYSICAL_ADDR (0x84):
+	phys-addr: 0.0.0.0
+	prim-devtype: tv (0x00)
+
+1419.817380: signal free time = 5.0 bit periods
+1419.845885: rx 0x40 ACK: Playback Device 1 to TV
+1419.869891: rx 0x9f EOM ACK: GET_CEC_VERSION
+
+1419.882999: signal free time = 5.5 bit periods
+
+1419.912243: warn: low drive for 5.30 ms
+
+1419.917660: signal free time = 2.3 bit periods
+1419.946458: rx 0x0f ACK (broadcast): TV to All
+
+1419.954178: warn: low drive for 5.29 ms
+
+1419.959599: signal free time = 2.3 bit periods
+1419.988401: rx 0x0f ACK (broadcast): TV to All
+1420.012675: rx 0x89 ACK (broadcast): VENDOR_COMMAND
+1420.036949: rx 0x21 ACK (broadcast)
+1420.061194: rx 0x01 EOM ACK (broadcast)
+
+Transmit from TV to all (0 to 15):
+VENDOR_COMMAND (0x89):
+	vendor-specific-data: 0x21 0x01
+
+1420.073249: signal free time = 5.0 bit periods
+1420.101752: rx 0x40 ACK: Playback Device 1 to TV
+1420.125757: rx 0x8c EOM ACK: GIVE_DEVICE_VENDOR_ID
+
+1420.138866: signal free time = 5.5 bit periods
+1420.167667: rx 0x04 ACK: TV to Playback Device 1
+1420.191939: rx 0x9e ACK: CEC_VERSION
+1420.217838: rx 0x05 EOM ACK
+
+Transmit from TV to Playback Device 1 (0 to 4):
+CEC_VERSION (0x9e):
+	cec-version: version-1-4 (0x05)
+
+1420.228026: signal free time = 4.2 bit periods
+1420.258577: rx 0x55 EOM NACK: Audio System to Audio System
+
+1420.265284: signal free time = 2.8 bit periods
+1420.295085: rx 0x55 EOM NACK: Audio System to Audio System
+
+1420.307138: signal free time = 5.0 bit periods
+1420.335643: rx 0x45 ACK: Playback Device 1 to Audio System
+1420.359647: rx 0x83 EOM ACK: GIVE_PHYSICAL_ADDR
+
+1420.372476: signal free time = 5.3 bit periods
+1420.402424: rx 0x5f ACK (broadcast): Audio System to All
+1420.427768: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+1420.453112: rx 0x20 ACK (broadcast)
+1420.478505: rx 0x00 ACK (broadcast)
+1420.503700: rx 0x05 EOM ACK (broadcast)
+
+Transmit from Audio System to all (5 to 15):
+REPORT_PHYSICAL_ADDR (0x84):
+	phys-addr: 2.0.0.0
+	prim-devtype: audiosystem (0x05)
+
+1420.515752: signal free time = 5.0 bit periods
+1420.544257: rx 0x45 ACK: Playback Device 1 to Audio System
+1420.568261: rx 0x8f EOM ACK: GIVE_DEVICE_POWER_STATUS
+
+1420.580875: signal free time = 5.3 bit periods
+1420.610842: rx 0x5f ACK (broadcast): Audio System to All
+1420.636187: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1420.661568: rx 0x08 ACK (broadcast)
+1420.686912: rx 0x00 ACK (broadcast)
+1420.712097: rx 0x46 EOM ACK (broadcast)
+
+Transmit from Audio System to all (5 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x080046 (Sony)
+
+1420.724146: signal free time = 5.0 bit periods
+1420.752651: rx 0x45 ACK: Playback Device 1 to Audio System
+1420.776655: rx 0x9f EOM ACK: GET_CEC_VERSION
+
+1420.788499: signal free time = 4.9 bit periods
+1420.818456: rx 0x50 ACK: Audio System to TV
+1420.843801: rx 0xa0 ACK: VENDOR_COMMAND_WITH_ID
+1420.869170: rx 0x08 ACK
+1420.894516: rx 0x00 ACK
+1420.919862: rx 0x46 ACK
+1420.945220: rx 0x00 ACK
+1420.970575: rx 0x50 ACK
+1420.995921: rx 0x00 ACK
+1421.021283: rx 0x10 ACK
+1421.046629: rx 0x38 ACK
+1421.072010: rx 0xd4 ACK
+1421.097371: rx 0x88 ACK
+1421.106776: warn: data bit 3: low time too long (1.81 ms)
+1421.124201: rx 0xae EOM ACK
+
+Transmit from Audio System to TV (5 to 0):
+VENDOR_COMMAND_WITH_ID (0xa0):
+	vendor-id: 0x080046 (Sony)
+	vendor-specific-data: 0x00 0x50 0x00 0x10 0x38 0xd4 0x88 0xae
+
+1421.134626: signal free time = 4.3 bit periods
+1421.163132: rx 0x45 ACK: Playback Device 1 to Audio System
+1421.187136: rx 0x8c EOM ACK: GIVE_DEVICE_VENDOR_ID
+
+1421.200243: signal free time = 5.5 bit periods
+1421.229045: rx 0x04 ACK: TV to Playback Device 1
+1421.253319: rx 0x90 ACK: REPORT_POWER_STATUS
+1421.277564: rx 0x01 EOM ACK
+
+Transmit from TV to Playback Device 1 (0 to 4):
+REPORT_POWER_STATUS (0x90):
+	pwr-state: standby (0x01)
+
+1421.289618: signal free time = 5.0 bit periods
+1421.318122: rx 0x44 EOM NACK: Playback Device 1 to Playback Device 1
+
+1421.325374: signal free time = 3.0 bit periods
+1421.353878: rx 0x44 EOM NACK: Playback Device 1 to Playback Device 1
+
+1421.363602: signal free time = 4.1 bit periods
+1421.404886: signal free time = 6.0 bit periods
+1421.404886: rx 0x44 EOM NACK: Playback Device 1 to Playback Device 1
+
+1421.408687: warn: low drive for 3.80 ms
+
+1421.547840: signal free time = 5.0 bit periods
+1421.576345: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1421.600350: rx 0xa6 ACK (broadcast): REPORT_FEATURES
+1421.624355: rx 0x06 ACK (broadcast)
+1421.648358: rx 0x10 ACK (broadcast)
+1421.672363: rx 0x56 ACK (broadcast)
+1421.696367: rx 0x10 EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+REPORT_FEATURES (0xa6):
+	cec-version: version-2-0 (0x06)
+	all-device-types: playback (0x10)
+	rc-profile: 86 (0x56)
+	dev-features: has-deck-control (0x10)
+
+1421.708700: signal free time = 5.1 bit periods
+1421.738572: rx 0x54 ACK: Audio System to Playback Device 1
+1421.763859: rx 0x90 ACK: REPORT_POWER_STATUS
+1421.790577: rx 0x00 EOM ACK
+
+Transmit from Audio System to Playback Device 1 (5 to 4):
+REPORT_POWER_STATUS (0x90):
+	pwr-state: on (0x00)
+
+1421.801040: signal free time = 4.4 bit periods
+1421.829546: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1421.853549: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+1421.877554: rx 0x10 ACK (broadcast)
+1421.901559: rx 0x00 ACK (broadcast)
+1421.926245: rx 0x04 EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+REPORT_PHYSICAL_ADDR (0x84):
+	phys-addr: 1.0.0.0
+	prim-devtype: playback (0x04)
+
+1421.937895: signal free time = 4.9 bit periods
+1421.967774: rx 0x54 ACK: Audio System to Playback Device 1
+1421.993053: rx 0x9e ACK: CEC_VERSION
+1422.018171: rx 0x05 EOM ACK
+
+Transmit from Audio System to Playback Device 1 (5 to 4):
+CEC_VERSION (0x9e):
+	cec-version: version-1-4 (0x05)
+
+1422.030223: signal free time = 5.0 bit periods
+1422.058728: rx 0x4f ACK (broadcast): Playback Device 1 to All
+1422.082732: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1422.106737: rx 0x00 ACK (broadcast)
+1422.130742: rx 0x10 ACK (broadcast)
+1422.154747: rx 0xfa EOM ACK (broadcast)
+
+Transmit from Playback Device 1 to all (4 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x0010fa, 4346
+
+1422.167856: signal free time = 5.5 bit periods
+1422.196655: rx 0x0f ACK (broadcast): TV to All
+1422.220928: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1422.245202: rx 0x00 ACK (broadcast)
+1422.269476: rx 0xe0 ACK (broadcast)
+1422.293722: rx 0x91 EOM ACK (broadcast)
+
+Transmit from TV to all (0 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x00e091 (LG)
+
+1422.305775: signal free time = 5.0 bit periods
+1422.334280: rx 0x45 ACK: Playback Device 1 to Audio System
+1422.358284: rx 0x7d EOM ACK: GIVE_SYSTEM_AUDIO_MODE_STATUS
+
+1422.370713: signal free time = 5.2 bit periods
+1422.400584: rx 0x5f ACK (broadcast): Audio System to All
+1422.425869: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1422.451157: rx 0x08 ACK (broadcast)
+1422.476436: rx 0x00 ACK (broadcast)
+1422.501597: rx 0x46 EOM ACK (broadcast)
+
+Transmit from Audio System to all (5 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x080046 (Sony)
+
+1422.513649: signal free time = 5.0 bit periods
+1422.542154: rx 0x40 EOM ACK: Playback Device 1 to TV
+
+1422.555019: signal free time = 5.4 bit periods
+1422.584998: rx 0x50 ACK: Audio System to TV
+1422.610344: rx 0xa0 ACK: VENDOR_COMMAND_WITH_ID
+1422.635690: rx 0x08 ACK
+1422.661073: rx 0x00 ACK
+1422.686419: rx 0x46 ACK
+1422.711789: rx 0xf2 ACK
+1422.737142: rx 0x49 ACK
+1422.762487: rx 0x00 ACK
+1422.789296: rx 0x44 EOM ACK
+
+Transmit from Audio System to TV (5 to 0):
+VENDOR_COMMAND_WITH_ID (0xa0):
+	vendor-id: 0x080046 (Sony)
+	vendor-specific-data: 0xf2 0x49 0x00 0x44
+
+1422.799721: signal free time = 4.3 bit periods
+1422.828227: rx 0x45 ACK: Playback Device 1 to Audio System
+1422.852229: rx 0x83 EOM ACK: GIVE_PHYSICAL_ADDR
+
+1422.864030: signal free time = 4.9 bit periods
+1422.893918: rx 0x54 ACK: Audio System to Playback Device 1
+1422.919195: rx 0x7e ACK: SYSTEM_AUDIO_MODE_STATUS
+1422.944339: rx 0x01 EOM ACK
+
+Transmit from Audio System to Playback Device 1 (5 to 4):
+SYSTEM_AUDIO_MODE_STATUS (0x7e):
+	sys-aud-status: on (0x01)
+
+1422.956391: signal free time = 5.0 bit periods
+1422.984897: rx 0x45 ACK: Playback Device 1 to Audio System
+1423.008900: rx 0x83 EOM ACK: GIVE_PHYSICAL_ADDR
+
+1423.022009: signal free time = 5.5 bit periods
+1423.050809: rx 0x05 ACK: TV to Audio System
+1423.075055: rx 0x46 EOM ACK: GIVE_OSD_NAME
+
+1423.087108: signal free time = 5.0 bit periods
+1423.115612: rx 0x45 ACK: Playback Device 1 to Audio System
+1423.141272: rx 0x8f EOM ACK: GIVE_DEVICE_POWER_STATUS
+
+1423.151959: signal free time = 4.5 bit periods
+1423.181828: rx 0x5f ACK (broadcast): Audio System to All
+1423.207102: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+1423.232396: rx 0x20 ACK (broadcast)
+1423.257695: rx 0x00 ACK (broadcast)
+1423.294872: signal free time = 5.7 bit periods
+1423.294872: rx 0x05 EOM ACK (broadcast)
+
+Transmit from Audio System to all (5 to 15):
+REPORT_PHYSICAL_ADDR (0x84):
+	phys-addr: 2.0.0.0
+	prim-devtype: audiosystem (0x05)
+
+1423.298655: warn: low drive for 3.78 ms
+
+1423.359731: signal free time = 4.5 bit periods
+1423.389602: rx 0x5f ACK (broadcast): Audio System to All
+1423.414888: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+1423.440174: rx 0x20 ACK (broadcast)
+1423.465454: rx 0x00 ACK (broadcast)
+1423.491299: rx 0x05 EOM ACK (broadcast)
+
+Transmit from Audio System to all (5 to 15):
+REPORT_PHYSICAL_ADDR (0x84):
+	phys-addr: 2.0.0.0
+	prim-devtype: audiosystem (0x05)
+
+1423.502667: signal free time = 4.7 bit periods
+1423.531172: rx 0x45 ACK: Playback Device 1 to Audio System
+1423.556802: rx 0x8c EOM ACK: GIVE_DEVICE_VENDOR_ID
+
+1423.568132: signal free time = 4.7 bit periods
+1423.598034: rx 0x50 ACK: Audio System to TV
+1423.623332: rx 0x47 ACK: SET_OSD_NAME
+1423.648608: rx 0x48 ACK
+1423.673894: rx 0x54 ACK
+1423.699181: rx 0x2d ACK
+1423.724460: rx 0x42 ACK
+1423.749755: rx 0x43 ACK
+1423.775037: rx 0x35 ACK
+1423.800156: rx 0x30 EOM ACK
+
+Transmit from Audio System to TV (5 to 0):
+SET_OSD_NAME (0x47):
+	name: HT-BC50
+
+1423.812207: signal free time = 5.0 bit periods
+1423.840713: rx 0x45 ACK: Playback Device 1 to Audio System
+1423.866417: rx 0x7d EOM ACK: GIVE_SYSTEM_AUDIO_MODE_STATUS
+
+1423.877138: signal free time = 4.5 bit periods
+1423.907040: rx 0x54 ACK: Audio System to Playback Device 1
+1423.932338: rx 0x90 ACK: REPORT_POWER_STATUS
+1423.957456: rx 0x00 EOM ACK
+
+Transmit from Audio System to Playback Device 1 (5 to 4):
+REPORT_POWER_STATUS (0x90):
+	pwr-state: on (0x00)
+
+1423.969508: signal free time = 5.0 bit periods
+1423.998014: rx 0x40 ACK: Playback Device 1 to TV
+1424.023686: rx 0x83 EOM ACK: GIVE_PHYSICAL_ADDR
+
+1424.034161: signal free time = 4.4 bit periods
+1424.064043: rx 0x54 ACK: Audio System to Playback Device 1
+1424.089341: rx 0x9e ACK: CEC_VERSION
+1424.116080: rx 0x05 EOM ACK
+
+Transmit from Audio System to Playback Device 1 (5 to 4):
+CEC_VERSION (0x9e):
+	cec-version: version-1-4 (0x05)
+
+1424.126515: signal free time = 4.3 bit periods
+1424.155017: rx 0x40 ACK: Playback Device 1 to TV
+1424.180633: rx 0x8f EOM ACK: GIVE_DEVICE_POWER_STATUS
+
+1424.192130: signal free time = 4.8 bit periods
+1424.220930: rx 0x05 ACK: TV to Audio System
+1424.245176: rx 0x8c EOM ACK: GIVE_DEVICE_VENDOR_ID
+
+1424.257229: signal free time = 5.0 bit periods
+1424.285733: rx 0x40 ACK: Playback Device 1 to TV
+1424.309739: rx 0x9f EOM ACK: GET_CEC_VERSION
+
+1424.322148: signal free time = 5.2 bit periods
+1424.352048: rx 0x5f ACK (broadcast): Audio System to All
+1424.377346: rx 0x87 ACK (broadcast): DEVICE_VENDOR_ID
+1424.402620: rx 0x08 ACK (broadcast)
+1424.427906: rx 0x00 ACK (broadcast)
+1424.453037: rx 0x46 EOM ACK (broadcast)
+
+Transmit from Audio System to all (5 to 15):
+DEVICE_VENDOR_ID (0x87):
+	vendor-id: 0x080046 (Sony)
+
+1424.465090: signal free time = 5.0 bit periods
+1424.493594: rx 0x40 ACK: Playback Device 1 to TV
+1424.517598: rx 0x8c EOM ACK: GIVE_DEVICE_VENDOR_ID
+
+1424.530575: signal free time = 5.4 bit periods
+1424.560525: rx 0x50 ACK: Audio System to TV
+1424.585870: rx 0xa0 ACK: VENDOR_COMMAND_WITH_ID
+1424.611240: rx 0x08 ACK
+1424.636584: rx 0x00 ACK
+1424.661930: rx 0x46 ACK
+1424.687290: rx 0xf2 ACK
+1424.712645: rx 0x49 ACK
+1424.737990: rx 0x00 ACK
+1424.764781: rx 0x40 EOM ACK
+
+Transmit from Audio System to TV (5 to 0):
+VENDOR_COMMAND_WITH_ID (0xa0):
+	vendor-id: 0x080046 (Sony)
+	vendor-specific-data: 0xf2 0x49 0x00 0x40
+
+1424.776281: signal free time = 4.8 bit periods
+1424.805081: rx 0x0f ACK (broadcast): TV to All
+1424.829355: rx 0x84 ACK (broadcast): REPORT_PHYSICAL_ADDR
+1424.853630: rx 0x00 ACK (broadcast)
+1424.877903: rx 0x00 ACK (broadcast)
+1424.915307: signal free time = 6.2 bit periods
+1424.915307: rx 0x00 EOM ACK (broadcast)
+
+Transmit from TV to all (0 to 15):
+REPORT_PHYSICAL_ADDR (0x84):
+	phys-addr: 0.0.0.0
+	prim-devtype: tv (0x00)
+
+1424.919112: warn: low drive for 3.81 ms
+
+1425.136082: signal free time = 4.8 bit periods
+1425.164881: rx 0x05 ACK: TV to Audio System
+1425.190829: rx 0x8f EOM ACK: GIVE_DEVICE_POWER_STATUS
+
+1425.202560: signal free time = 4.9 bit periods

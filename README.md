@@ -13,6 +13,7 @@ sudo cec-tap watch                 # decode live, Ctrl-C to stop
 sudo cec-tap record 60 trace.pin   # save 60 seconds of pin timing
 cec-tap decode trace.pin           # decode it again, any time
 sudo cec-tap doctor                # check the driver and adapter
+sudo cec-tap publish               # optional: send decoded frames to MQTT
 ```
 
 `record` never overwrites a file. It exits with status 1 if the bus was silent.
@@ -38,6 +39,75 @@ control and power commands. *Adapter*: a CEC port as Linux sees it,
 bus; the tap never claims one. *Overlay*: a small file that tells the Pi's
 kernel about added hardware. *Pin monitoring*: recording each time the wire
 goes high or low. *Imager*: Raspberry Pi Imager, the card-writing program.
+
+## MQTT (optional)
+
+The Pi can also publish every CEC frame it decodes to an MQTT broker, for
+example to feed a home automation system. It is off until you give it a broker:
+the image ships a service, `cec-tap-mqtt`, that starts at boot only if
+`/etc/cec-tap/mqtt.env` exists. The image contains no broker name, user or
+password.
+
+**What is published.** One JSON message per frame on `cec-tap/frames`, after the
+same ringing filter as `watch`. No raw edges, no Home Assistant discovery
+messages. A real frame, an audio system announcing its address:
+
+```json
+{"ack":true,"bytes":"5f:84:20:00:05","complete":true,"fields":{"phys-addr":"2.0.0.0","prim-devtype":"audiosystem (0x05)"},"from":5,"from_name":"Audio System","message":"REPORT_PHYSICAL_ADDR","opcode":"0x84","time":"2026-12-21T23:46:10.592Z","to":15,"to_name":"All"}
+```
+
+`time` is UTC. `from` and `to` are logical addresses (15 is broadcast). `ack` is
+whether the last byte was acknowledged; for a broadcast it means nobody refused.
+`message` is `POLL` for a one-byte frame and `null` for an opcode `cec-ctl` does
+not know. `fields` holds what `cec-ctl` decoded, as strings. `complete` is false
+for a frame that broke off before its last byte (bus glitches do that); it is
+published with what was seen. `cec-tap/status` is `online` while the service
+runs and `offline` (retained) after, including when the Pi loses power.
+
+**Turn it on**, on the Pi. The block asks for the broker's hostname, a user
+name, and a password that is typed without echo, writes
+`/etc/cec-tap/mqtt.env` readable by root only, and starts the service:
+
+```bash
+read -r -p "Broker hostname: " host
+read -r -p "Broker user name: " user
+read -rs -p "Broker password: " password; echo
+sudo install -d -m 0755 /etc/cec-tap
+sudo install -m 0600 /dev/null /etc/cec-tap/mqtt.env
+printf 'MQTT_HOST=%s\nMQTT_USERNAME=%s\nMQTT_PASSWORD=%s\n' "$host" "$user" "$password" | sudo tee /etc/cec-tap/mqtt.env > /dev/null
+unset host user password
+sudo systemctl start cec-tap-mqtt
+```
+
+Give the Pi its own broker account that may publish only under `cec-tap/`. The
+connection uses TLS on port 8883 and checks the broker's certificate against the
+system's trusted authorities. For a plain broker on your own network, add
+`MQTT_TLS=false` (port 1883). The file takes `KEY=VALUE` lines, no quotes or
+shell expansion:
+
+| Key | Default | |
+| --- | --- | --- |
+| `MQTT_HOST`, `MQTT_USERNAME`, `MQTT_PASSWORD` | none | Required |
+| `MQTT_PORT` | 8883, or 1883 with `MQTT_TLS=false` | |
+| `MQTT_TLS` | `true` | `true` or `false` |
+| `MQTT_TOPIC` | `cec-tap` | Prefix for `/frames` and `/status` |
+
+`cec-tap publish` refuses to start (exit status 3) if the file is missing or
+readable by anyone but root. The password is never accepted on a command line
+and never printed.
+
+**Check it.** On the Pi, `systemctl status cec-tap-mqtt` and
+`journalctl -u cec-tap-mqtt`: the journal has connection changes and errors, and
+never the frames. From another machine, `mosquitto_sub -h BROKER -t 'cec-tap/#' -v`
+with your broker's address and login. If the broker goes away the Pi keeps
+capturing, drops the frames it cannot send, and logs how many when it reconnects.
+
+**Turn it off:**
+
+```bash
+sudo systemctl disable --now cec-tap-mqtt
+sudo rm /etc/cec-tap/mqtt.env
+```
 
 ## Wiring
 
@@ -100,13 +170,17 @@ removes it.
 | `/boot/firmware/config.txt` | `dtoverlay=cec-tap`, Zero 2 W only |
 | `/usr/lib/modules/KERNEL/updates/cec-gpio.ko` | The driver, plus the module index files |
 | `/usr/local/bin/cec-tap` | The helper |
+| `python3-paho-mqtt` | Debian package, installed with `dpkg`, for the optional MQTT publisher |
+| `/etc/systemd/system/cec-tap-mqtt.service` | The publisher, enabled, skipped until `/etc/cec-tap/mqtt.env` exists |
 | `/etc/udev/rules.d/60-cec-tap.rules` | Only root may open the tap |
 
 **Roll back** on a running Pi, then reboot:
 
 ```bash
 sudo sed -i '/^# cec-tap: /,/^\[all\]$/d' /boot/firmware/config.txt
-sudo rm -f /boot/firmware/overlays/cec-tap.dtbo /usr/local/bin/cec-tap /etc/udev/rules.d/60-cec-tap.rules /usr/lib/modules/*/updates/cec-gpio.ko
+sudo systemctl disable --now cec-tap-mqtt
+sudo rm -f /boot/firmware/overlays/cec-tap.dtbo /usr/local/bin/cec-tap /etc/udev/rules.d/60-cec-tap.rules /usr/lib/modules/*/updates/cec-gpio.ko /etc/systemd/system/cec-tap-mqtt.service
+sudo rm -rf /etc/cec-tap
 sudo depmod -a
 ```
 
@@ -138,6 +212,10 @@ The hardware can transmit, so the design avoids every path that does:
 - `cec-tap` uses only `cec-ctl --monitor-pin`. It sets no address and sends
   nothing, and refuses to run if the adapter has claimed an address.
 - The GPIO is open drain: it can pull the wire low but never drives it high.
+- `cec-tap publish` only connects out to the broker. It opens no listening port,
+  transmits nothing on CEC, logs no traffic, and the service is idle without
+  its config file. Its unit gives it no capabilities, a read-only filesystem and
+  access to the CEC devices and the network only.
 - One theoretical exception is in the upstream driver. If monitoring starts at
   the instant a frame begins, and that frame has a bit that is too short, the
   driver sends the standard CEC error pulse.
@@ -162,7 +240,17 @@ pace through a stand-in for the monitoring `cec-ctl`: the same 38 messages
 appeared as they happened, and Ctrl-C exited with status 0 and left no
 processes behind.
 
-Not tested: `watch` against the live bus, the tap wired inline instead of on a
+`publish` was checked in the build VM against a local Mosquitto broker with a
+password login, replaying the same 30-second capture through the stand-in: all
+81 frames the analyzer printed (the 38 messages plus polls, frames with no
+fields, and two that broke off) arrived as JSON, over TLS with a self-signed
+certificate and without TLS. It also behaved correctly with a wrong password,
+an untrusted certificate, and a broker that came up late (it logged the count of
+dropped frames), and it ran with the unit's hardening settings applied.
+`boot-test` checks that the image has the service enabled, `paho-mqtt` working,
+no config file, and that `publish` without a config exits with status 3.
+
+Not tested: `publish` on the Pi against a real broker, `watch` against the live bus, the tap wired inline instead of on a
 spare port, and buses other than this one.
 
 ## License

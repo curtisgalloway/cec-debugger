@@ -7,30 +7,46 @@
   sudo cec-tap record 60 trace.pin   save 60 seconds of pin timing
   cec-tap decode trace.pin           decode a saved trace, no Pi needed
   sudo cec-tap doctor                check the driver, adapter and wiring
+  sudo cec-tap publish               send decoded frames to an MQTT broker
 
 watch and decode remove pulses shorter than 100 us, which are ringing on slow
 rising edges (the shortest real CEC pulse is about 400 us), and hide cec-ctl's
 timing warnings. --raw keeps the short pulses; --warnings shows the warnings.
 
+publish is optional. It decodes like watch, then publishes one JSON message per
+CEC frame to <topic>/frames on the broker named in /etc/cec-tap/mqtt.env (mode
+0600, KEY=VALUE lines): MQTT_HOST, MQTT_USERNAME and MQTT_PASSWORD are required;
+MQTT_PORT (8883, or 1883 when MQTT_TLS=false), MQTT_TLS (true) and MQTT_TOPIC
+(cec-tap) are optional. <topic>/status is "online" while it runs and "offline"
+(retained) after. It connects out only, logs connection changes but never
+traffic, and keeps capturing while the broker is away. The cec-tap-mqtt service
+runs it from boot, and only when that file exists.
+
 Only cec-ctl's pin-monitoring mode is used. Nothing here transmits, claims a
 logical address or sets a physical address.
 
 Exit status:
-  0    success (for watch: stopped with Ctrl-C)
+  0    success (for watch and publish: stopped with Ctrl-C or SIGTERM)
   1    recorded, but the bus was silent; the trace is kept
   2    usage error, including an output file that already exists
-  3    tap adapter, driver or cec-ctl missing, ambiguous or misconfigured
+  3    tap adapter, driver, cec-ctl or paho-mqtt missing, ambiguous or
+       misconfigured; for publish, also a missing or unsafe mqtt.env
   10   needs root; run again with sudo
   100  cec-ctl could not start monitoring, or stopped early
 """
 
 import argparse
 import dataclasses
+import datetime
 import fcntl
+import json
 import os
 from pathlib import Path
+import re
 import select
 import shutil
+import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -61,6 +77,14 @@ GLITCH_SECONDS = 100e-6
 # second edge follows within microseconds, so this only delays output.
 HOLD_SECONDS = 0.02
 
+MQTT_CONFIG = Path("/etc/cec-tap/mqtt.env")
+MQTT_TLS_PORT = 8883
+MQTT_PLAIN_PORT = 1883
+# publish holds a finished frame this long for the field block cec-ctl prints
+# right behind it, and gives up on a frame with no end byte after the second.
+PENDING_SECONDS = 0.3
+OPEN_SECONDS = 1.0
+
 SKILL = f"""---
 name: cec-tap
 description: Capture and decode HDMI-CEC traffic with the passive tap on a \
@@ -73,6 +97,8 @@ cec-tap {VERSION}
 Run `cec-tap doctor` first when anything fails. Decoded traffic goes to
 stdout, cec-tap's own messages to stderr. `record` never overwrites a file.
 `decode` also works on any Linux machine with cec-ctl (package v4l-utils).
+`publish` needs python3-paho-mqtt and the config file; never put the broker
+password on a command line, only in the config file.
 """
 
 
@@ -216,10 +242,16 @@ def run_monitor(command: list[str]) -> bool:
 
 
 class Analyzer:
-    """cec-ctl --analyze-pin reading a trace from a pipe, warnings optional."""
+    """cec-ctl --analyze-pin reading a trace from a pipe, warnings optional.
 
-    def __init__(self, cec_ctl: str, warnings: bool):
+    Each output line goes to on_line when given, else to stdout.
+    """
+
+    on_line = None
+
+    def __init__(self, cec_ctl: str, warnings: bool, on_line=None):
         self.warnings = warnings
+        self.on_line = on_line
         self.hidden = 0
         # Into a pipe, cec-ctl's output is block-buffered, so live messages
         # would arrive in bursts; stdbuf makes it line-buffered.
@@ -240,6 +272,9 @@ class Analyzer:
         for line in self.process.stdout:
             if not self.warnings and ": warn: " in line:
                 self.hidden += 1
+                continue
+            if self.on_line:
+                self.on_line(line)
                 continue
             if line == "\n" and blank:
                 continue
@@ -287,10 +322,11 @@ def pump(source: int, analyzer: Analyzer, raw: bool) -> None:
             analyzer.send([text] if raw else glitches.feed(text))
 
 
-def watch(raw: bool = False, warnings: bool = False) -> int:
-    cec_ctl = need_cec_ctl()
-    device = open_tap()
-    analyzer = Analyzer(cec_ctl, warnings)
+STOP = threading.Event()  # set by SIGTERM while publish runs
+
+
+def capture(cec_ctl: str, device: str, analyzer: Analyzer, raw: bool) -> bool:
+    """Feeds the live pin trace to the analyzer; returns whether it was stopped."""
     stopped = False
     with subprocess.Popen(
         [cec_ctl, "-d", device, "--monitor-pin", "--store-pin", "-"],
@@ -306,9 +342,16 @@ def watch(raw: bool = False, warnings: bool = False) -> int:
             monitor.terminate()
             monitor.wait()
             analyzer.finish()
+    return stopped or STOP.is_set()
+
+
+def watch(raw: bool = False, warnings: bool = False) -> int:
+    cec_ctl = need_cec_ctl()
+    device = open_tap()
+    analyzer = Analyzer(cec_ctl, warnings)
     # cec-ctl exits 0 even when it cannot start monitoring, so any exit that
     # the user did not ask for is a failure.
-    if stopped:
+    if capture(cec_ctl, device, analyzer, raw):
         return EXIT_OK
     raise TapError("cec-ctl stopped by itself; see its message above.", EXIT_MONITOR)
 
@@ -486,6 +529,413 @@ def doctor() -> int:
     return EXIT_OK
 
 
+# --- MQTT -------------------------------------------------------------------
+
+RX_LINE = re.compile(r"^\d+\.\d+: rx 0x([0-9a-f]{2})(.*)$")
+RX_NAMES = re.compile(r"(.+) to (.+)")  # on a header byte; opcodes have no spaces
+TRANSMIT_LINE = re.compile(r"^Transmit from .*:$")
+OPCODE_LINE = re.compile(r"^(\w+) \((0x[0-9a-f]{2})\):$")
+
+
+@dataclasses.dataclass
+class Frame:
+    """One CEC frame as cec-ctl --analyze-pin printed it."""
+
+    seen: float  # wall clock when the last byte arrived
+    data: list[int]
+    sender: str | None = None  # cec-ctl's name for the initiator
+    receiver: str | None = None
+    ack: bool = False  # the last byte was ACKed (broadcast: nobody NACKed)
+    complete: bool = True  # False when the frame lost its end byte
+    message: str | None = None
+    fields: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def to_json(self) -> str:
+        """The message published for this frame."""
+        stamp = datetime.datetime.fromtimestamp(self.seen, datetime.timezone.utc)
+        opcode = f"0x{self.data[1]:02x}" if len(self.data) > 1 else None
+        message = self.message
+        if len(self.data) == 1:
+            message = "POLL"
+        return json.dumps(
+            {
+                "ack": self.ack,
+                "bytes": ":".join(f"{b:02x}" for b in self.data),
+                "complete": self.complete,
+                "fields": self.fields,
+                "from": self.data[0] >> 4,
+                "from_name": self.sender,
+                "message": message,
+                "opcode": opcode,
+                "time": stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                "to": self.data[0] & 0xF,
+                "to_name": self.receiver,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+
+class FrameParser:
+    """Turns cec-ctl --analyze-pin text into frames, one call per line.
+
+    A frame is its "rx" lines, ending at the one marked EOM. cec-ctl prints the
+    field block ("Transmit from ...") after a blank line behind them, and only
+    for frames with an opcode, so a finished frame waits for the next line to
+    see whether a block follows. A frame whose end byte never comes is passed
+    on with complete=False, when the next frame starts or after a quiet second.
+    Any other line, such as "signal free time" (which can fall inside a frame
+    when the bus glitches), is ignored.
+    """
+
+    def __init__(self, emit, clock=time.time):
+        self.emit = emit
+        self.clock = clock
+        self.data: list[int] = []  # the frame being read
+        self.names: tuple[str | None, str | None] = (None, None)
+        self.opcode_name: str | None = None
+        self.acked = False
+        self.touched = 0.0  # monotonic time of the newest rx line
+        self.pending: Frame | None = None  # finished, may get a field block
+        self.pending_since = 0.0
+        self.in_block = False
+
+    def feed(self, line: str) -> None:
+        line = line.rstrip("\r\n")
+        if self.in_block:
+            if self._block_line(line):
+                return
+        elif not line.strip():
+            return
+        elif TRANSMIT_LINE.match(line) and self.pending:
+            self.in_block = True
+            return
+        self._release()
+        match = RX_LINE.match(line)
+        if match:
+            self._rx(int(match.group(1), 16), match.group(2))
+
+    def flush(self) -> None:
+        """Passes on everything held, as at the end of the stream."""
+        self._release()
+        self._abandon()
+
+    def flush_stale(self, pending_age: float, open_age: float) -> None:
+        """Passes on what has waited too long for the next line."""
+        now = time.monotonic()
+        if self.pending and now - self.pending_since >= pending_age:
+            self._release()
+        if self.data and now - self.touched >= open_age:
+            self._abandon()
+
+    def _block_line(self, line: str) -> bool:
+        """Reads a field block line; False means the block has ended."""
+        if not line.strip():
+            self._release()
+            return True
+        if line.startswith("\t"):
+            key, _, value = line.strip().partition(": ")
+            self.pending.fields[key] = value
+            return True
+        opcode = OPCODE_LINE.match(line)
+        if opcode and not self.pending.fields:
+            self.pending.message = opcode.group(1)
+            return True
+        return False
+
+    def _release(self) -> None:
+        frame, self.pending, self.in_block = self.pending, None, False
+        if frame:
+            self.emit(frame)
+
+    def _abandon(self) -> None:
+        """Ends a frame that has no end byte."""
+        if self.data:
+            self._finish(complete=False)
+
+    def _rx(self, byte: int, rest: str) -> None:
+        rest = re.sub(r"\(warn:[^)]*\)", "", rest)
+        head, _, suffix = rest.partition(": ")
+        flags = head.split()
+        suffix = suffix.strip()
+        names = RX_NAMES.fullmatch(suffix)
+        if self.data and names:
+            self._abandon()
+        if not self.data:
+            self.names = names.groups() if names else (None, None)
+            self.opcode_name = None
+        elif len(self.data) == 1 and suffix:
+            self.opcode_name = suffix
+        self.data.append(byte)
+        self.acked = "ACK" in flags
+        self.touched = time.monotonic()
+        if "EOM" in flags:
+            self._finish(complete=True)
+
+    def _finish(self, complete: bool) -> None:
+        frame = Frame(
+            seen=self.clock(),
+            data=self.data,
+            sender=self.names[0],
+            receiver=self.names[1],
+            ack=self.acked,
+            complete=complete,
+            message=self.opcode_name,
+        )
+        self.data = []
+        self.pending, self.pending_since = frame, time.monotonic()
+        if not complete:  # a frame that broke off never gets a field block
+            self._release()
+
+
+@dataclasses.dataclass(frozen=True)
+class MqttConfig:
+    """The broker settings from mqtt.env."""
+
+    host: str
+    username: str
+    password: str = dataclasses.field(repr=False)
+    port: int
+    tls: bool
+    topic: str
+
+
+def _config_error(path: Path, problem: str) -> TapError:
+    return TapError(f"{path}: {problem}")
+
+
+def load_mqtt_config(path: Path) -> MqttConfig:
+    """Reads KEY=VALUE lines; errors name the problem and never a value."""
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError as e:
+        raise _config_error(
+            path, "does not exist, so MQTT publishing is not set up (see the README)"
+        ) from e
+    except OSError as e:
+        raise _config_error(path, f"cannot be read: {e.strerror}") from e
+    if mode & 0o077:
+        raise _config_error(
+            path,
+            f"is readable by other users (mode {mode & 0o777:04o}); "
+            f"fix it with: sudo chmod 600 {path}",
+        )
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise _config_error(path, f"cannot be read: {e.strerror}") from e
+    except UnicodeDecodeError as e:
+        raise _config_error(path, "is not UTF-8 text") from e
+
+    settings = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, equals, value = line.partition("=")
+        if not equals or not key.strip():
+            raise _config_error(path, f"line {number} is not KEY=VALUE")
+        settings[key.strip()] = value.strip()
+
+    missing = [
+        k
+        for k in ("MQTT_HOST", "MQTT_USERNAME", "MQTT_PASSWORD")
+        if not settings.get(k)
+    ]
+    if missing:
+        raise _config_error(path, f"is missing {', '.join(missing)}")
+    tls_text = settings.get("MQTT_TLS", "true").lower()
+    if tls_text not in ("true", "false"):
+        raise _config_error(path, "MQTT_TLS must be true or false")
+    tls = tls_text == "true"
+    port_text = settings.get("MQTT_PORT") or str(
+        MQTT_TLS_PORT if tls else MQTT_PLAIN_PORT
+    )
+    if not port_text.isdigit() or not 0 < int(port_text) < 65536:
+        raise _config_error(path, "MQTT_PORT must be a port number")
+    topic = settings.get("MQTT_TOPIC") or "cec-tap"
+    if re.search(r"[#+]|^/|/$", topic):
+        raise _config_error(
+            path, "MQTT_TOPIC must not contain # or +, or start or end with /"
+        )
+    return MqttConfig(
+        host=settings["MQTT_HOST"],
+        username=settings["MQTT_USERNAME"],
+        password=settings["MQTT_PASSWORD"],
+        port=int(port_text),
+        tls=tls,
+        topic=topic,
+    )
+
+
+def log(message: str) -> None:
+    print(f"cec-tap: {message}", file=sys.stderr, flush=True)
+
+
+class FramePublisher:
+    """Publishes parsed frames through an MQTT client and tracks its link.
+
+    The client is a paho-mqtt client, or anything with publish(), disconnect()
+    and loop_stop(). Its callbacks run on paho's thread, the lines on the
+    analyzer's, so one lock covers the parser. Frames that arrive while the
+    broker is away are dropped and counted; capture never waits on the network.
+    """
+
+    def __init__(self, client, topic: str):
+        self.client = client
+        self.frames_topic = f"{topic}/frames"
+        self.status_topic = f"{topic}/status"
+        self.connected = False
+        self.dropped = 0
+        self.last_state = ""
+        self.closing = False
+        self.refused = False
+        self.where = ""  # host and port, for messages
+        self.tls = False
+        self.parser = FrameParser(self.send)
+        self.lock = threading.RLock()
+
+    def feed_line(self, line: str) -> None:
+        try:
+            with self.lock:
+                self.parser.feed(line)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            # Never let a parsing bug stall the analyzer's output pipe.
+            self._state(f"cannot read a cec-ctl line ({type(e).__name__}); skipping it")
+
+    def tick(self) -> None:
+        with self.lock:
+            self.parser.flush_stale(PENDING_SECONDS, OPEN_SECONDS)
+
+    def send(self, frame: Frame) -> None:
+        if not self.connected:
+            self.dropped += 1
+            return
+        self.client.publish(self.frames_topic, frame.to_json(), qos=0, retain=False)
+
+    def _state(self, state: str) -> None:
+        """Logs a connection state, but not the same one twice in a row."""
+        if state != self.last_state:
+            self.last_state = state
+            log(state)
+
+    def on_connect(self, client, userdata, flags, reason_code, properties=None):
+        del userdata, flags, properties
+        self.refused = bool(getattr(reason_code, "is_failure", reason_code))
+        if self.refused:
+            self._state(f"broker refused the connection: {reason_code}")
+            return
+        self.connected = True
+        client.publish(self.status_topic, "online", qos=1, retain=True)
+        with self.lock:
+            dropped, self.dropped = self.dropped, 0
+        suffix = f"; dropped {dropped} frames while it was away" if dropped else ""
+        log(f"connected to the broker{suffix}")
+        self.last_state = "connected"
+
+    def on_disconnect(
+        self, client, userdata, flags=None, reason_code=None, properties=None
+    ):
+        del client, userdata, flags, properties
+        self.connected = False
+        if self.refused:  # the refusal was already reported
+            return
+        retry = "" if self.closing else "; retrying"
+        self._state(f"disconnected from the broker ({reason_code}){retry}")
+
+    def on_connect_fail(self, client, userdata):
+        """No connection at all: no route, bad name or an untrusted certificate."""
+        del client, userdata
+        cause = "network down, unknown name"
+        if self.tls:
+            cause += ", or a TLS certificate that is not trusted"
+        self._state(f"cannot connect to {self.where} ({cause}); retrying")
+
+    def finish(self) -> None:
+        """Passes on held frames, says offline, and closes the connection."""
+        with self.lock:
+            self.parser.flush()
+        if self.connected:
+            info = self.client.publish(self.status_topic, "offline", qos=1, retain=True)
+            try:
+                info.wait_for_publish(timeout=2)
+            except (ValueError, RuntimeError):
+                pass
+        self.closing = True
+        self.client.disconnect()
+        self.client.loop_stop()
+
+
+def import_paho():
+    """Loads paho-mqtt only when publishing, so other commands never need it."""
+    try:
+        import paho.mqtt.client as mqtt  # pylint: disable=import-outside-toplevel
+    except ImportError as e:
+        raise TapError("paho-mqtt is not installed (package python3-paho-mqtt).") from e
+    if not hasattr(mqtt, "CallbackAPIVersion"):
+        raise TapError("paho-mqtt 2.x is required; this one is older.")
+    return mqtt
+
+
+def make_client(mqtt, config: MqttConfig):
+    """Builds a client that connects in the background and reconnects itself."""
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2, client_id=f"cec-tap-{socket.gethostname()}"
+    )
+    client.username_pw_set(config.username, config.password)
+    if config.tls:
+        client.tls_set()
+    client.will_set(f"{config.topic}/status", "offline", qos=1, retain=True)
+    client.reconnect_delay_set(min_delay=1, max_delay=60)
+    return client
+
+
+def _on_sigterm(signum, frame):
+    del signum, frame
+    STOP.set()
+    raise KeyboardInterrupt
+
+
+def publish(config_path: Path = MQTT_CONFIG) -> int:
+    cec_ctl = need_cec_ctl()
+    device = open_tap()
+    config = load_mqtt_config(config_path)
+    mqtt = import_paho()
+    client = make_client(mqtt, config)
+    publisher = FramePublisher(client, config.topic)
+    client.on_connect = publisher.on_connect
+    client.on_disconnect = publisher.on_disconnect
+    client.on_connect_fail = publisher.on_connect_fail
+    publisher.where = f"{config.host}:{config.port}"
+    publisher.tls = config.tls
+    client.connect_async(config.host, config.port, keepalive=60)
+    client.loop_start()
+    log(
+        f"publishing to {config.topic}/frames on port {config.port} "
+        f"({'TLS' if config.tls else 'no TLS'})"
+    )
+
+    done = threading.Event()
+
+    def tick_loop():
+        while not done.wait(0.1):
+            publisher.tick()
+
+    ticker = threading.Thread(target=tick_loop, daemon=True)
+    ticker.start()
+    signal.signal(signal.SIGTERM, _on_sigterm)
+    try:
+        analyzer = Analyzer(cec_ctl, False, publisher.feed_line)
+        stopped = capture(cec_ctl, device, analyzer, raw=False)
+    finally:
+        done.set()
+        ticker.join()
+        publisher.finish()
+    if stopped:
+        return EXIT_OK
+    raise TapError("cec-ctl stopped by itself; see its message above.", EXIT_MONITOR)
+
+
 def positive_int(text: str) -> int:
     value = int(text)
     if value < 1:
@@ -518,9 +968,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     sub = commands.add_parser("decode", parents=[filters], help="decode a saved trace")
     sub.add_argument("trace", type=Path)
     commands.add_parser("doctor", help="check the driver and adapter")
+    sub = commands.add_parser("publish", help="send decoded frames to MQTT")
+    sub.add_argument(
+        "--config",
+        type=Path,
+        default=MQTT_CONFIG,
+        help=f"broker settings (default {MQTT_CONFIG}, mode 0600)",
+    )
     args = parser.parse_args(argv)
     if not args.skill and not args.command:
-        parser.error("choose a command: watch, record, decode or doctor")
+        parser.error("choose a command: watch, record, decode, publish or doctor")
     return args
 
 
@@ -536,6 +993,8 @@ def main(argv: list[str]) -> int:
             return record(args.seconds, args.output)
         if args.command == "decode":
             return decode(args.trace, args.raw, args.warnings)
+        if args.command == "publish":
+            return publish(args.config)
         return doctor()
     except TapError as e:
         print(f"cec-tap: {e}", file=sys.stderr)

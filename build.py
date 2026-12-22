@@ -41,6 +41,8 @@ STOCK_URL = (
 XZ_SHA256 = "f825dceb1d0e3429b920a51cd21fb41a20d806e1f4c13290830c320729cc9ccf"
 INIT_FORMAT = "cloudinit-rpi"
 
+MQTT_PACKAGE = "python3-paho-mqtt"  # for the optional cec-tap publish
+MQTT_UNIT = "cec-tap-mqtt.service"
 KERNEL_FLAVOR = "+rpt-rpi-v8"  # the kernel a Zero 2 W boots
 DTB = "bcm2710-rpi-zero-2-w.dtb"
 CONFIG_BLOCK = """\
@@ -159,6 +161,32 @@ def build_module(root: Path, kernel: str, folder: Path, name: str) -> Path:
     return built
 
 
+def fetch_deb(root: Path, package: str) -> Path:
+    """Downloads a package from the image's own apt sources; returns the .deb."""
+    folder = WORK / "debs"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    log(f"downloading {package}")
+    with scratch_chroot(root) as chroot:
+        run(
+            "chroot", chroot, "sh", "-ec",
+            "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; "
+            f"cd /root; apt-get download -qq {package}",
+            stdout=sys.stderr,
+        )  # fmt: skip
+        (found,) = (chroot / "root").glob(f"{package}_*.deb")
+        return Path(shutil.copy(found, folder))
+
+
+def package_installed(root: Path, package: str) -> bool:
+    status = subprocess.run(
+        ["dpkg-query", f"--admindir={root}/var/lib/dpkg", "-W"]
+        + ["-f=${db:Status-Status}", package],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    return status.stdout == "installed"
+
+
 # --- Changing the image -----------------------------------------------------
 
 
@@ -177,7 +205,7 @@ def install(source: Path, target: Path, mode: int) -> None:
     target.chmod(mode)
 
 
-def apply(root: Path, kernel: str, module: Path | None) -> None:
+def apply(root: Path, kernel: str, module: Path | None, mqtt_deb: Path) -> None:
     """Makes every change to the image. Safe to repeat."""
     boot = root / "boot/firmware"
     run(
@@ -196,6 +224,17 @@ def apply(root: Path, kernel: str, module: Path | None) -> None:
         root / "etc/udev/rules.d/60-cec-tap.rules",
         0o644,
     )
+    if not package_installed(root, MQTT_PACKAGE):
+        # Registered with dpkg, so apt upgrades it like any other package.
+        run("dpkg", f"--root={root}", "--install", mqtt_deb, stdout=sys.stderr)
+    # What "systemctl enable" does. The unit is skipped until the user creates
+    # /etc/cec-tap/mqtt.env, so nothing connects out by default.
+    unit = Path("/etc/systemd/system") / MQTT_UNIT
+    install(REPO / "files" / MQTT_UNIT, root / unit.relative_to("/"), 0o644)
+    wants = root / "etc/systemd/system/multi-user.target.wants" / MQTT_UNIT
+    wants.parent.mkdir(parents=True, exist_ok=True)
+    wants.unlink(missing_ok=True)
+    wants.symlink_to(unit)
 
 
 def snapshot(root: Path) -> dict[str, str]:
@@ -293,6 +332,35 @@ def verify(root: Path, kernel: str) -> None:
     )
     check((root / "usr/bin/cec-ctl").exists(), "cec-ctl is installed")
 
+    unit = root / "etc/systemd/system" / MQTT_UNIT
+    wants = root / "etc/systemd/system/multi-user.target.wants" / MQTT_UNIT
+    check(
+        unit.is_file()
+        and "ConditionPathExists=/etc/cec-tap/mqtt.env" in unit.read_text(),
+        "the MQTT service is installed and conditional on its config file",
+    )
+    check(
+        wants.is_symlink()
+        and wants.readlink() == Path("/etc/systemd/system") / MQTT_UNIT,
+        "the MQTT service is enabled",
+    )
+    check(
+        not (root / "etc/cec-tap/mqtt.env").exists(),
+        "the image has no MQTT config, so no credentials and no connection",
+    )
+    check(package_installed(root, MQTT_PACKAGE), f"{MQTT_PACKAGE} is installed (dpkg)")
+    run(
+        "chroot", root, "python3", "-I", "-c",
+        "import paho.mqtt.client as m; assert m.CallbackAPIVersion.VERSION2",
+    )  # fmt: skip
+    log("ok: paho-mqtt 2.x imports inside the image")
+    verified = subprocess.run(
+        ["systemd-analyze", "verify", f"--root={root}", unit.relative_to(root)],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    problems = verified.stderr.strip() or "no complaints"
+    check(verified.returncode == 0, f"systemd-analyze verify of the unit: {problems}")
+
 
 # --- Commands ---------------------------------------------------------------
 
@@ -364,12 +432,13 @@ def build() -> None:
         module = None
         if not native:
             module = build_module(root, kernel, REPO / "module", "cec-gpio")
+        mqtt_deb = fetch_deb(root, MQTT_PACKAGE)
         before = snapshot(root)
 
     with mounted(raw, WORK / "root") as root:
-        apply(root, kernel, module)
+        apply(root, kernel, module, mqtt_deb)
         once = snapshot(root)
-        apply(root, kernel, module)
+        apply(root, kernel, module, mqtt_deb)
         # modules.*.bin are rewritten by depmod but must come out the same.
         check(snapshot(root) == once, "applying the change twice changes nothing")
         changed = [p for p, state in once.items() if state != before.get(p)]

@@ -15,6 +15,7 @@ This does not test the wiring, GPIO 6 as an input, or a real bus.
 
 import concurrent.futures
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -33,6 +34,10 @@ ls -l /sys/bus/cec/devices/ /dev/cec*
 lsmod | grep -i cec
 dmesg | grep -i -e cec -e simbus
 echo "--- doctor"; cec-tap doctor; echo "doctor exit $?"
+echo "--- mqtt"; echo "mqtt unit $(systemctl is-enabled cec-tap-mqtt)"
+python3 -I -c "import paho.mqtt.client"; echo "paho exit $?"
+cec-tap publish; echo "publish exit $?"
+echo "--- char devices"; grep -w cec /proc/devices
 echo "--- as user"; setpriv --reuid=1000 --regid=1000 --groups=44 \
     head -c0 /dev/$(basename /sys/devices/platform/cec-tap/cec*); echo "open exit $?"
 grep "pin 6 " /sys/kernel/debug/pinctrl/*gpio*/pinmux-pins
@@ -196,6 +201,13 @@ def main() -> None:
 
     build.check("--- done" in pin and "--- done" in bus, "both boots finished")
     build.check("doctor exit 0" in pin, "pin: driver autoloads and attaches to GPIO 6")
+    build.check("mqtt unit enabled" in pin, "pin: the MQTT service is enabled")
+    build.check("paho exit 0" in pin, "pin: paho-mqtt imports")
+    build.check("publish exit 3" in pin, "pin: publish without a config file exits 3")
+    build.check(
+        re.search(r"^\s*\d+ cec$", pin, re.MULTILINE) is not None,
+        "pin: /proc/devices has the char group cec that the service allows",
+    )
     build.check("open exit 1" in pin, "pin: the video group cannot open the tap")
     build.check("ignoring /dev/cec" in bus, "bus: the decoy adapter is ignored")
     decoded = bus.split("--- decode")[1].split("--- silent")[0]

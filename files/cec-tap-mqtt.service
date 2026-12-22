@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+#
+# Optional: publish decoded CEC frames to an MQTT broker. Enabled in the image
+# but skipped unless /etc/cec-tap/mqtt.env exists, so a default image opens no
+# network connection. Root is needed because /dev/cec* is root-only by design;
+# everything else is closed off. It reads the bus, connects out and nothing more.
+[Unit]
+Description=Publish decoded HDMI-CEC frames to MQTT
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/cec-tap/mqtt.env
+
+[Service]
+ExecStart=/usr/local/bin/cec-tap publish
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+DevicePolicy=closed
+DeviceAllow=char-cec rw
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
