@@ -66,17 +66,20 @@ runs and `offline` (retained) after, including when the Pi loses power.
 
 **Turn it on**, on the Pi. The block asks for the broker's hostname, a user
 name, and a password that is typed without echo, writes
-`/etc/cec-tap/mqtt.env` readable by root only, and starts the service:
+`/etc/cec-tap/mqtt.env` readable by root only, and starts the service. The
+parentheses make the shell read the whole block before it asks, so pasting it
+works, and the answers vanish when it ends:
 
 ```bash
+(
 read -r -p "Broker hostname: " host
 read -r -p "Broker user name: " user
 read -rs -p "Broker password: " password; echo
 sudo install -d -m 0755 /etc/cec-tap
 sudo install -m 0600 /dev/null /etc/cec-tap/mqtt.env
 printf 'MQTT_HOST=%s\nMQTT_USERNAME=%s\nMQTT_PASSWORD=%s\n' "$host" "$user" "$password" | sudo tee /etc/cec-tap/mqtt.env > /dev/null
-unset host user password
 sudo systemctl start cec-tap-mqtt
+)
 ```
 
 Give the Pi its own broker account that may publish only under `cec-tap/`. The
