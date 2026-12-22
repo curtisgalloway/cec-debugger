@@ -72,13 +72,16 @@ works, and the answers vanish when it ends:
 
 ```bash
 (
+set -e
 read -r -p "Broker hostname: " host
 read -r -p "Broker user name: " user
 read -rs -p "Broker password: " password; echo
+umask 077
+printf 'MQTT_HOST=%s\nMQTT_USERNAME=%s\nMQTT_PASSWORD=%s\n' "$host" "$user" "$password" > mqtt.env.new
 sudo install -d -m 0755 /etc/cec-tap
-sudo install -m 0600 /dev/null /etc/cec-tap/mqtt.env
-printf 'MQTT_HOST=%s\nMQTT_USERNAME=%s\nMQTT_PASSWORD=%s\n' "$host" "$user" "$password" | sudo tee /etc/cec-tap/mqtt.env > /dev/null
-sudo systemctl start cec-tap-mqtt
+sudo install -m 0600 -o root -g root mqtt.env.new /etc/cec-tap/mqtt.env
+rm mqtt.env.new
+sudo systemctl restart cec-tap-mqtt
 )
 ```
 
