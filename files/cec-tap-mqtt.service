@@ -5,6 +5,9 @@
 # but skipped unless /etc/cec-tap/mqtt.env exists, so a default image opens no
 # network connection. Root is needed because /dev/cec* is root-only by design;
 # everything else is closed off. It reads the bus, connects out and nothing more.
+# CAP_NET_ADMIN is the one capability kept: the kernel requires it for the CEC
+# monitor modes (cec-ctl --monitor-pin fails with "Selecting monitor mode failed"
+# without it).
 [Unit]
 Description=Publish decoded HDMI-CEC frames to MQTT
 After=network-online.target
@@ -28,7 +31,7 @@ RestrictSUIDSGID=yes
 DevicePolicy=closed
 DeviceAllow=char-cec rw
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_NET_ADMIN
 
 [Install]
 WantedBy=multi-user.target
