@@ -49,9 +49,13 @@ if [ -d $S ]; then
     echo "--- record"
     # Playback 1 broadcasts Active Source 1.0.0.0; then the TV sends User
     # Control Pressed (Volume Up) to Playback 1, which acknowledges it.
-    (sleep 5; echo 4f821000 > $S/send; sleep 1; echo 044441 > $S/send) &
-    cec-tap record 12 trace.pin; echo "record exit $?"
+    # Send only once cec-ctl reports the bus level, i.e. once it is monitoring:
+    # a fixed delay raced the helper's startup under emulation.
+    (for i in $(seq 200); do grep -q "Initial Event: CEC Pin" record.out 2>/dev/null && break; sleep 0.1; done
+     sleep 1; echo 4f821000 > $S/send; sleep 1; echo 044441 > $S/send) &
+    cec-tap record 12 trace.pin > record.out 2>&1; echo "record exit $?"
     wait
+    cat record.out
     echo "--- overwrite"; cec-tap record 1 trace.pin; echo "overwrite exit $?"
     echo "--- decode"; cec-tap decode trace.pin; echo "decode exit $?"
     echo "--- silent"; cec-tap record 3 silent.pin; echo "silent exit $?"
