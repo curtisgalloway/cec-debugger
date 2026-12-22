@@ -231,6 +231,50 @@ class DeglitchTest(unittest.TestCase):
         self.assertEqual(glitches.flush(), [lines[4]])
         self.assertEqual(glitches.removed, 1)
 
+    def _quiet_after(self, *pulses):
+        glitches = cec_tap.Deglitcher()
+        for line in _trace(*pulses):
+            glitches.feed(line)
+        glitches.flush()
+        return glitches
+
+    def test_end_of_bit_after_data_bit(self):
+        # A "1" bit: 0.6 ms low, so the bit ends 1.8 ms after the rising edge.
+        glitches = self._quiet_after((1, 5000), (0, 600))
+        (marker,) = glitches.end_of_bit()
+        when, level = marker.split()
+        self.assertAlmostEqual(float(when), 100.0074, places=7)
+        self.assertEqual(level, "0x1")
+        self.assertEqual(glitches.end_of_bit(), [])
+
+    def test_end_of_bit_after_start_bit(self):
+        glitches = self._quiet_after((1, 5000), (0, 3700))
+        (marker,) = glitches.end_of_bit()
+        self.assertAlmostEqual(float(marker.split()[0]), 100.0095, places=7)
+
+    def test_cec_ctl_copy_of_marker_dropped(self):
+        glitches = self._quiet_after((1, 5000), (0, 600))
+        glitches.end_of_bit()
+        self.assertEqual(glitches.feed("100.007400000 0x1\n"), [])
+        # The next frame's falling edge still goes through.
+        self.assertEqual(glitches.feed("110.0 0x0\n"), [])
+        self.assertEqual(glitches.flush(), ["110.0 0x0\n"])
+
+    def test_no_marker_when_cec_ctl_wrote_one(self):
+        glitches = self._quiet_after((1, 5000), (0, 600))
+        self.assertEqual(glitches.feed("100.007400000 0x1\n"), ["100.007400000 0x1\n"])
+        self.assertEqual(glitches.end_of_bit(), [])
+
+    def test_no_marker_while_an_edge_is_held(self):
+        glitches = cec_tap.Deglitcher()
+        for line in _trace((1, 5000), (0, 600)):
+            glitches.feed(line)
+        self.assertEqual(glitches.end_of_bit(), [])
+
+    def test_no_marker_after_long_low(self):
+        glitches = self._quiet_after((1, 5000), (0, 9000))
+        self.assertEqual(glitches.end_of_bit(), [])
+
     def test_pump_matches_whole_file_filter(self):
         text = HEADER + "".join(
             _trace((1, 5000), (0, 1591), (1, 55), (0, 5), (1, 749), (0, 600))

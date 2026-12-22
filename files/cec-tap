@@ -83,7 +83,11 @@ MQTT_PLAIN_PORT = 1883
 # publish holds a finished frame this long for the field block cec-ctl prints
 # right behind it, and gives up on a frame with no end byte after the second.
 PENDING_SECONDS = 0.3
-OPEN_SECONDS = 1.0
+OPEN_SECONDS = 1.5
+# Nominal start-bit and data-bit periods, for the end-of-bit marker that
+# Deglitcher.end_of_bit writes when the bus goes quiet.
+START_BIT_SECONDS = 4.5e-3
+DATA_BIT_SECONDS = 2.4e-3
 
 SKILL = f"""---
 name: cec-tap
@@ -310,7 +314,8 @@ def pump(source: int, analyzer: Analyzer, raw: bool) -> None:
     while True:
         ready, _, _ = select.select([source], [], [], HOLD_SECONDS)
         if not ready:
-            analyzer.send(glitches.flush())
+            if not raw:
+                analyzer.send(glitches.flush() + glitches.end_of_bit())
             continue
         chunk = os.read(source, 65536)
         if not chunk:
@@ -445,6 +450,12 @@ class Deglitcher:
     glitch. A glitch loses both edges, so the level carries on as before it.
     Headers, state lines and repeated levels (cec-ctl's end-of-bit markers)
     pass through in order.
+
+    cec-ctl writes the end-of-bit marker for a frame's last bit only when its
+    own one-second idle timer fires, so on a quiet bus every frame would be
+    decoded a second late. end_of_bit writes that marker as soon as the caller
+    sees the bus go quiet, with the time cec-ctl would give it, and feed drops
+    cec-ctl's copy when it arrives.
     """
 
     def __init__(self):
@@ -452,6 +463,9 @@ class Deglitcher:
         self.held: tuple[float, int, str] | None = None  # time, level, line
         self.after: list[str] = []  # lines that arrived behind the held edge
         self.removed = 0
+        self.fell: float | None = None  # time of the last falling edge passed on
+        self.rose: float | None = None  # time of the last rising edge passed on
+        self.marked: float | None = None  # time of the newest end-of-bit marker
 
     def feed(self, line: str) -> list[str]:
         """Takes one line; returns the lines that are now safe to pass on."""
@@ -461,6 +475,11 @@ class Deglitcher:
         when, level = float(fields[0]), int(fields[1], 16) & 1
         current = self.held[1] if self.held else self.level
         if level == current:
+            if level == 1 and self.marked is not None:
+                if when <= self.marked + GLITCH_SECONDS:
+                    return []  # a marker end_of_bit already wrote
+            if level == 1:
+                self.marked = when
             return self._behind(line)
         if self.held and when - self.held[0] < GLITCH_SECONDS:
             self.removed += 1
@@ -476,10 +495,33 @@ class Deglitcher:
         if self.held:
             out.append(self.held[2])
             self.level = self.held[1]
+            if self.level:
+                self.rose = self.held[0]
+            else:
+                self.fell = self.held[0]
             self.held = None
         out += self.after
         self.after = []
         return out
+
+    def end_of_bit(self) -> list[str]:
+        """Returns the marker that ends the last bit, once, when it is due.
+
+        Call it only after flush, when no line has arrived for a while: the
+        bus is high and the last bit is over. The marker's time is the bit's
+        nominal end, as cec-ctl computes it: rising edge plus the bit period
+        minus the low time.
+        """
+        if self.held or self.level != 1 or self.rose is None or self.fell is None:
+            return []
+        if self.marked is not None and self.marked >= self.rose:
+            return []
+        low = self.rose - self.fell
+        if low <= 0 or low >= START_BIT_SECONDS:
+            return []
+        period = START_BIT_SECONDS if low > 2.5e-3 else DATA_BIT_SECONDS
+        self.marked = self.rose + period - low
+        return [f"{self.marked:.9f} 0x1\n"]
 
     def _behind(self, line: str) -> list[str]:
         if self.held:
