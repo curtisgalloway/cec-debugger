@@ -5,7 +5,7 @@
 //!
 //! Nothing here touches hardware or reads a clock: the caller supplies every
 //! time, in nanoseconds. Edges go through [`Deglitcher`], then
-//! [`FrameDecoder`].
+//! [`FrameDecoder`], and [`Frame::to_json`] names what a frame says.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -18,7 +18,9 @@
 )]
 
 mod deglitch;
+mod describe;
 mod frame;
+mod tables;
 
 pub use deglitch::Deglitcher;
 pub use frame::{Frame, FrameDecoder};
