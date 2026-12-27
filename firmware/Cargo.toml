@@ -3,4 +3,4 @@
 
 [workspace]
 resolver = "3"
-members = ["cec-decode"]
+members = ["cec-decode", "cec-decode-cli"]

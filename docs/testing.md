@@ -35,5 +35,24 @@ dropped frames), and it ran with the unit's hardening settings applied.
 `boot-test` checks that the image has the service enabled, `paho-mqtt` working,
 no config file, and that `publish` without a config exits with status 3.
 
+The Rust decoder in `firmware/` (2026-12-26) is checked by `cargo fmt --check`,
+`cargo clippy --all-targets -- -D warnings` and `cargo test`, run there. The
+tests decode all 1,121 invented frames in `tests/data/corpus.jsonl` as
+`cec-ctl` does, apart from the fields of opcodes the decoder does not read.
+`tests/compare_decoders.py` then compared it with `cec-ctl` on whole traces.
+Every complete frame `cec-ctl` found appeared in order with all keys but `time`
+equal:
+
+| Trace | Matched | Extra complete frames | Incomplete, decoder and `cec-ctl` |
+| --- | --- | --- | --- |
+| `tests/data/simulated.pin` | 2 of 2 | 0 | 0 and 0 |
+| The 30-second capture from the Pi | 79 of 79 | 5 | 2 and 2 |
+
+In the build VM, `cec-tap decode` also read a trace of invented frames written
+by the library's `PinWriter`, and found all of them, including the last. The
+Rust decoder has not run on a microcontroller or against a live bus. With a
+message too short for a field it leaves the field out, where `cec-ctl` prints
+bytes left over from an earlier message, and it names only one CDC sub-message.
+
 Not tested: `publish` on the Pi against a real broker, `watch` against the live bus, the tap wired inline instead of on a
 spare port, and buses other than this one.
