@@ -205,7 +205,7 @@ fn ascii(json: &str) -> String {
     out
 }
 
-/// `2026-12-21T23:46:10.592Z`
+/// `2026-01-01T12:00:00.250Z`
 // Every value here is far below u64::MAX / 1000, so nothing can overflow.
 #[allow(clippy::arithmetic_side_effects)]
 fn utc(unix_ms: u64) -> String {

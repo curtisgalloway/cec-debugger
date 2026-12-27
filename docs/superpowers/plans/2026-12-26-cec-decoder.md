@@ -146,7 +146,7 @@ impl Frame {
   - every corpus line: `synth` its bytes, decode, compare every key except `time`.
     For opcodes not in the list above expect `fields` to be `{}` instead. Report
     the first ten differences and the total.
-  - the exact string for `5f:84:20:00:05` in docs/mqtt.md, with its `time`
+  - the exact string for `4f:84:31:00:04` in docs/mqtt.md, with its `time`
   - `time` null when there is no clock; Review focus 5
 - [ ] Run them and see them fail, implement, run all gates, commit.
 

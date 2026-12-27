@@ -4,11 +4,12 @@
 """Makes the expected output for the Rust decoder's tests, using cec-ctl.
 
   tests/reference.py corpus            invented frames, one JSON object a line
+  tests/reference.py sample            cec-ctl's own text for an invented session
   tests/reference.py expected x.pin    the frames cec-tap finds in a trace
 
 Runs where cec-ctl does (the build VM). Output is what `cec-tap publish` would
-send, without "time". The corpus holds invented messages only: this repository
-is public, so nothing decoded from a real bus belongs in it.
+send, without "time". The corpus and the sample hold invented messages only: this
+repository is public, so nothing decoded from a real bus belongs in it.
 """
 
 import json
@@ -50,14 +51,15 @@ class Trace:
         self._level(1)
         self.now += total - low
 
-    def frame(self, data: bytes, ack: bool = True) -> None:
+    def frame(self, data: bytes, ack: bool = True, whole: bool = True) -> None:
+        """Adds a frame; one that is not whole stops before its last byte."""
         # An ACK is a 0, except on a broadcast, where a 0 refuses the message.
         broadcast = data[0] & 0xF == 0xF
         ack_bit = int(ack == broadcast)
         self._pulse(3700, 4500)
         for i, byte in enumerate(data):
             bits = [byte >> n & 1 for n in range(7, -1, -1)]
-            for bit in bits + [int(i == len(data) - 1), ack_bit]:
+            for bit in bits + [int(whole and i == len(data) - 1), ack_bit]:
                 self._pulse(600 if bit else 1500, 2400)
         self._level(1)
         self.now += GAP_US
@@ -93,15 +95,40 @@ def corpus_frames() -> list[tuple[bytes, bool]]:
     return list(dict.fromkeys(result))
 
 
-def expected(text: str) -> list[dict]:
-    """The frames cec-tap makes of a trace."""
-    filtered, _ = cec_tap.deglitch(text)
-    analyzed = subprocess.run(
+def sample_text() -> str:
+    """A short made-up session: polls, requests, replies and two broken frames."""
+    trace = Trace()
+    trace.frame(b"\x00", ack=False)
+    trace.frame(b"\x0f", whole=False)
+    trace.frame(b"\x0f\x84", whole=False)
+    trace.frame(b"\x0f\x84\x00\x00\x00")
+    trace.frame(b"\x40")
+    trace.frame(b"\x40\x83")
+    trace.frame(b"\x4f\x84\x31\x00\x04")
+    trace.frame(b"\x04\x46")
+    trace.frame(b"\x40\x47Example")
+    trace.frame(b"\x50\xa0\x00\x15\x82\x01\x02\x03")
+    trace.frame(b"\x4f\x82\x31\x00")
+    trace.frame(b"\x04\x44\x41")
+    trace.frame(b"\x04\x45")
+    trace.frame(b"\x0f\x36")
+    return analyze(trace.text())
+
+
+def analyze(text: str) -> str:
+    """What cec-ctl prints for a trace."""
+    return subprocess.run(
         ["cec-ctl", "--analyze-pin", "-"],
-        input=filtered.encode("ascii"),
+        input=text.encode("ascii"),
         stdout=subprocess.PIPE,
         check=True,
     ).stdout.decode("utf-8", "replace")
+
+
+def expected(text: str) -> list[dict]:
+    """The frames cec-tap makes of a trace."""
+    filtered, _ = cec_tap.deglitch(text)
+    analyzed = analyze(filtered)
     frames = []
     parser = cec_tap.FrameParser(frames.append)
     for line in analyzed.split("\n"):
@@ -123,6 +150,9 @@ def main(argv: list[str]) -> int:
         sent = [(data.hex(":"), ack) for data, ack in frames]
         if [(f["bytes"], f["ack"]) for f in found] != sent:
             sys.exit("reference.py: cec-ctl did not decode every frame as sent")
+    elif argv == ["sample"]:
+        sys.stdout.write(sample_text())
+        return 0
     elif len(argv) == 2 and argv[0] == "expected":
         found = expected(Path(argv[1]).read_text(encoding="ascii"))
     else:

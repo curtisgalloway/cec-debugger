@@ -76,14 +76,14 @@ fn every_corpus_line() {
 #[test]
 fn the_documented_example_exactly() {
     let want = concat!(
-        r#"{"ack":true,"bytes":"5f:84:20:00:05","complete":true,"#,
-        r#""fields":{"phys-addr":"2.0.0.0","prim-devtype":"audiosystem (0x05)"},"#,
-        r#""from":5,"from_name":"Audio System","message":"REPORT_PHYSICAL_ADDR","#,
-        r#""opcode":"0x84","time":"2026-12-21T23:46:10.592Z","to":15,"to_name":"All"}"#
+        r#"{"ack":true,"bytes":"4f:84:31:00:04","complete":true,"#,
+        r#""fields":{"phys-addr":"3.1.0.0","prim-devtype":"playback (0x04)"},"#,
+        r#""from":4,"from_name":"Playback Device 1","message":"REPORT_PHYSICAL_ADDR","#,
+        r#""opcode":"0x84","time":"2026-01-01T12:00:00.250Z","to":15,"to_name":"All"}"#
     );
     assert!(include_str!("../../../docs/mqtt.md").contains(want));
-    let frame = frame(&[0x5f, 0x84, 0x20, 0x00, 0x05]);
-    assert_eq!(frame.to_json(Some(1_797_896_770_592)), want);
+    let frame = frame(&[0x4f, 0x84, 0x31, 0x00, 0x04]);
+    assert_eq!(frame.to_json(Some(1_767_268_800_250)), want);
 }
 
 #[test]
