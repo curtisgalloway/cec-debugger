@@ -1,0 +1,31 @@
+// SPDX-FileCopyrightText: 2026 Curtis Galloway
+// SPDX-License-Identifier: Apache-2.0
+
+//! Turns HDMI-CEC bus edges into frames.
+//!
+//! Nothing here touches hardware or reads a clock: the caller supplies every
+//! time, in nanoseconds. Edges go through [`Deglitcher`], then
+//! [`FrameDecoder`].
+
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::unwrap_used
+    )
+)]
+
+mod deglitch;
+mod frame;
+
+pub use deglitch::Deglitcher;
+pub use frame::{Frame, FrameDecoder};
+
+/// The bus changing level, or a report of the level it is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Edge {
+    pub at_ns: u64,
+    pub high: bool,
+}
