@@ -9,9 +9,9 @@ use crate::Edge;
 use crate::deglitch::GLITCH_NS;
 
 const START_LOW_NS: RangeInclusive<u64> = 3_000_000..=4_250_000;
-const START_PERIOD_MAX_NS: u64 = 5_100_000;
+pub(crate) const START_PERIOD_MAX_NS: u64 = 5_100_000;
 const DATA_LOW_MAX_NS: u64 = 2_400_000;
-const DATA_PERIOD_MAX_NS: u64 = 3_100_000;
+pub(crate) const DATA_PERIOD_MAX_NS: u64 = 3_100_000;
 /// A data bit with a shorter low time than this is a 1.
 const ONE_BELOW_NS: u64 = 950_000;
 /// The longest CEC message. Noise cannot grow a frame past it.

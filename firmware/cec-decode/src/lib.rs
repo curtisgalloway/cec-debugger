@@ -20,10 +20,12 @@
 mod deglitch;
 mod describe;
 mod frame;
+mod pin;
 mod tables;
 
 pub use deglitch::Deglitcher;
 pub use frame::{Frame, FrameDecoder};
+pub use pin::{PinClock, PinError, PinEvent, PinTrace, PinWriter};
 
 /// The bus changing level, or a report of the level it is at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

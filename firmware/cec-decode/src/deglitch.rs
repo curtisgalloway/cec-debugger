@@ -67,4 +67,8 @@ impl Deglitcher {
     pub fn removed(&self) -> u64 {
         self.removed
     }
+
+    pub(crate) fn holding(&self) -> bool {
+        self.held.is_some()
+    }
 }
