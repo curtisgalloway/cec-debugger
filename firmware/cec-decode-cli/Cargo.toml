@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cec-decode-cli"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Decodes a saved HDMI-CEC pin trace"
+
+[dependencies]
+cec-decode = { path = "../cec-decode" }
+
+[dev-dependencies]
+serde_json = "1"

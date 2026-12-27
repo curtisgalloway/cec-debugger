@@ -20,10 +20,10 @@ password.
 
 One JSON message per frame on `cec-tap/frames`, after the
 same ringing filter as `watch`. No raw edges, no Home Assistant discovery
-messages. A real frame, an audio system announcing its address:
+messages. For example, a playback device announcing its address:
 
 ```json
-{"ack":true,"bytes":"5f:84:20:00:05","complete":true,"fields":{"phys-addr":"2.0.0.0","prim-devtype":"audiosystem (0x05)"},"from":5,"from_name":"Audio System","message":"REPORT_PHYSICAL_ADDR","opcode":"0x84","time":"2026-12-21T23:46:10.592Z","to":15,"to_name":"All"}
+{"ack":true,"bytes":"4f:84:31:00:04","complete":true,"fields":{"phys-addr":"3.1.0.0","prim-devtype":"playback (0x04)"},"from":4,"from_name":"Playback Device 1","message":"REPORT_PHYSICAL_ADDR","opcode":"0x84","time":"2026-01-01T12:00:00.250Z","to":15,"to_name":"All"}
 ```
 
 `time` is UTC. `from` and `to` are logical addresses (15 is broadcast). `ack` is

@@ -384,7 +384,7 @@ def _by_bytes(frames, data):
 
 
 class FrameParserTest(unittest.TestCase):
-    """Frames from a real capture, as cec-ctl --analyze-pin printed them."""
+    """An invented session (reference.py sample), as cec-ctl printed it."""
 
     @classmethod
     def setUpClass(cls):
@@ -392,8 +392,8 @@ class FrameParserTest(unittest.TestCase):
         cls.frames = _parse(text)
 
     def test_counts(self):
-        # 79 rx lines end with EOM; two more frames broke off before theirs.
-        self.assertEqual(len(self.frames), 81)
+        # 12 rx lines end with EOM; two more frames broke off before theirs.
+        self.assertEqual(len(self.frames), 14)
         self.assertEqual(sum(not f.complete for f in self.frames), 2)
 
     def test_broadcast_with_fields(self):
@@ -433,14 +433,14 @@ class FrameParserTest(unittest.TestCase):
 
     def test_fields_and_a_second_field_block_line(self):
         frame = json.loads(
-            _by_bytes(self.frames, "50:a0:08:00:46:f2:49:00:40")[0].to_json()
+            _by_bytes(self.frames, "50:a0:00:15:82:01:02:03")[0].to_json()
         )
         self.assertEqual(frame["message"], "VENDOR_COMMAND_WITH_ID")
         self.assertEqual(
             frame["fields"],
             {
-                "vendor-id": "0x080046 (Sony)",
-                "vendor-specific-data": "0xf2 0x49 0x00 0x40",
+                "vendor-id": "0x001582 (Pulse-Eight)",
+                "vendor-specific-data": "0x01 0x02 0x03",
             },
         )
 
