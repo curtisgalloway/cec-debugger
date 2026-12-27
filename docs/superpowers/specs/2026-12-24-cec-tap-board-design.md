@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # CEC Tap board: design
 
-Status: draft, waiting for Curtis's approval. Nothing is built yet.
+Status: approved by Curtis on 2026-12-26.
 
 **Terms.** *CEC*: the one-wire bus HDMI devices use to send each other remote
 control and power commands. *XIAO*: Seeed Studio's thumb-sized microcontroller
@@ -208,8 +208,9 @@ Each step must pass before the next one starts.
    `cec-tap decode` prints text, so the expected JSON comes from a small test
    harness: `Deglitcher`, then `cec-ctl --analyze-pin`, then `FrameParser`, run in
    the build VM. Compare everything except `time`.
-   The real capture is in the ignored `cache/` folder. This repository is
-   public, so Curtis approves its contents before it is committed as test data.
+   The real capture stays in the ignored `cache/` folder and is never committed,
+   nor is anything decoded from it: this repository is public (Curtis,
+   2026-12-26). Tests that need it skip with a message when it is absent.
 2. **Breadboard.** A XIAO ESP32-C6, an HDMI breakout and the chosen buffer, next
    to the Pi tap on the same bus. Capture is proven first, under Wi-Fi load.
    Over ten minutes of normal TV use, every complete frame matches in bytes,
