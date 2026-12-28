@@ -275,3 +275,26 @@ fn commands() {
     assert!(parse(&format!("set wifi-name {}", "x".repeat(33))).is_err());
     assert!(parse(&format!("set mqtt-user {}", "x".repeat(129))).is_err());
 }
+
+#[test]
+fn only_an_address_or_the_boards_own_name_is_answered() {
+    let own = |host| cec_tap_core::web::is_own_host(host, "cec-tap-0a1b");
+    for host in [
+        "192.0.2.7",
+        "192.0.2.7:80",
+        "cec-tap-0a1b.local",
+        "CEC-TAP-0A1B.local:80",
+    ] {
+        assert!(own(host), "{host}");
+    }
+    for host in [
+        "",
+        "example.com",
+        "192.0.2.7.example.com",
+        "cec-tap-0a1b.local.example.com",
+        "cec-tap-ffff.local",
+        "192.0.2.7:x",
+    ] {
+        assert!(!own(host), "{host}");
+    }
+}

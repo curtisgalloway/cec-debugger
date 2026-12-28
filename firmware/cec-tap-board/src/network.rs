@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow};
+use cec_tap_core::web::is_own_host;
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::http::Method;
@@ -18,7 +19,6 @@ use esp_idf_svc::io::Write as _;
 use esp_idf_svc::mqtt::client::{
     EspMqttClient, EventPayload, LwtConfiguration, MqttClientConfiguration, QoS,
 };
-use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sntp::EspSntp;
 use esp_idf_svc::sys::{esp_crt_bundle_attach, esp_timer_get_time};
 use esp_idf_svc::wifi::{AuthMethod, ClientConfiguration, Configuration, EspWifi};
@@ -42,18 +42,15 @@ pub fn boot_unix_us() -> Option<u64> {
 
 /// Joins the network named in the settings and stays on it, for good. Returns
 /// only when no network is named or something cannot start.
-pub fn run(
-    modem: Modem<'static>,
-    partition: EspDefaultNvsPartition,
-    settings: &Settings,
-    shared: &Arc<Shared>,
-) -> anyhow::Result<()> {
+pub fn run(modem: Modem<'static>, settings: &Settings, shared: &Arc<Shared>) -> anyhow::Result<()> {
     let Some(name) = settings.get("wifi-name") else {
         shared.say("no Wi-Fi network set: set wifi-name and wifi-password, then restart");
         return Ok(());
     };
     let password = settings.get("wifi-password").unwrap_or_default();
-    let mut wifi = EspWifi::new(modem, EspSystemEventLoop::take()?, Some(partition))?;
+    // Without flash of its own: the settings already keep the password, and
+    // `clear` would miss a second copy.
+    let mut wifi = EspWifi::new(modem, EspSystemEventLoop::take()?, None)?;
     wifi.set_configuration(&Configuration::Client(ClientConfiguration {
         ssid: name
             .as_str()
@@ -97,6 +94,7 @@ pub fn run(
     }
 }
 
+/// Read-only and without a login, as designed: bus traffic, never a setting.
 fn serve(shared: &Arc<Shared>) -> anyhow::Result<EspHttpServer<'static>> {
     let mut server = EspHttpServer::new(&HttpConfiguration {
         stack_size: 8192,
@@ -105,6 +103,10 @@ fn serve(shared: &Arc<Shared>) -> anyhow::Result<EspHttpServer<'static>> {
     })?;
     let state = shared.clone();
     server.fn_handler::<anyhow::Error, _>("/", Method::Get, move |request| {
+        if !is_own_host(request.header("Host").unwrap_or_default(), &state.name) {
+            request.into_status_response(421)?;
+            return Ok(());
+        }
         state.stats.pages.fetch_add(1, Ordering::Relaxed);
         let mut page = String::from(
             "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=2>\
@@ -130,6 +132,10 @@ fn serve(shared: &Arc<Shared>) -> anyhow::Result<EspHttpServer<'static>> {
     })?;
     let state = shared.clone();
     server.fn_handler::<anyhow::Error, _>("/trace.pin", Method::Get, move |request| {
+        if !is_own_host(request.header("Host").unwrap_or_default(), &state.name) {
+            request.into_status_response(421)?;
+            return Ok(());
+        }
         state.stats.pages.fetch_add(1, Ordering::Relaxed);
         let copy = state.history.lock().ok().and_then(|h| h.try_clone());
         let Some(history) = copy else {

@@ -24,6 +24,7 @@ mod history;
 mod sampler;
 pub mod selfcheck;
 mod tap;
+pub mod web;
 
 pub use history::History;
 pub use sampler::{SAMPLE_NS, Sampler};

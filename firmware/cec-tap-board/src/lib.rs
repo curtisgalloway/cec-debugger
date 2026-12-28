@@ -134,7 +134,7 @@ pub fn run(mode: Mode) -> anyhow::Result<()> {
     usb::start()?;
     let peripherals = Peripherals::take()?;
     let partition = EspDefaultNvsPartition::take()?;
-    let settings = Settings::open(partition.clone())?;
+    let settings = Settings::open(partition)?;
     let shared = Arc::new(Shared {
         mode,
         name: name(mode)?,
@@ -171,7 +171,7 @@ pub fn run(mode: Mode) -> anyhow::Result<()> {
     low(ANTENNA_PICK)?;
     let (state, saved) = (shared.clone(), settings.clone());
     spawn("network", 8192, 5, move || {
-        if let Err(error) = network::run(peripherals.modem, partition, &saved, &state) {
+        if let Err(error) = network::run(peripherals.modem, &saved, &state) {
             state.say(&format!("the network stopped: {error:#}"));
         }
     })?;
