@@ -268,6 +268,7 @@ fn commands() {
         "set color red",
         "set wifi-password short",
         "set mqtt-url http://broker.example",
+        "set mqtt-url mqtts://user:secret@broker.example",
         "set wifi-name a\tb",
     ] {
         assert!(parse(bad).is_err(), "{bad:?}");

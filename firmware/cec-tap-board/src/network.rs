@@ -3,13 +3,13 @@
 
 //! Wi-Fi, the time, the web page and MQTT.
 
-use std::fmt::Write as _;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, anyhow};
+use anyhow::anyhow;
 use cec_tap_core::web::is_own_host;
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
@@ -26,6 +26,7 @@ use esp_idf_svc::wifi::{AuthMethod, ClientConfiguration, Configuration, EspWifi}
 use crate::Shared;
 use crate::settings::Settings;
 
+const WAITING_MESSAGES: usize = 64;
 const RETRY: Duration = Duration::from_secs(10);
 /// An earlier clock has not been set yet: 2024-01-01.
 const SET_AFTER_US: u64 = 1_704_067_200_000_000;
@@ -84,7 +85,10 @@ pub fn run(modem: Modem<'static>, settings: &Settings, shared: &Arc<Shared>) -> 
             if up {
                 let address = wifi.sta_netif().get_ip_info()?.ip;
                 shared.say(&format!("Wi-Fi is up: http://{address}/"));
-                start_mqtt(settings, shared)?;
+                // A bad broker setting must not take the web page down with it.
+                if let Err(error) = start_mqtt(settings, shared) {
+                    shared.say(&format!("MQTT cannot start; check mqtt-url: {error:#}"));
+                }
             } else {
                 shared.say("Wi-Fi is down");
             }
@@ -171,23 +175,39 @@ fn escape(text: &str, page: &mut String) {
     }
 }
 
-/// The connection to the broker, and where its messages go.
-pub struct Mqtt {
-    client: EspMqttClient<'static>,
-    prefix: String,
+/// Something to publish to `NAME/topic`.
+pub struct Message {
+    topic: &'static str,
+    text: String,
+    confirm: bool,
+}
+
+/// Queues a message, if a broker is set. Never waits, so a stalled network
+/// costs messages, which are counted, and not the capture.
+pub fn send(shared: &Shared, topic: &'static str, text: String, confirm: bool) {
+    let Some(outbox) = shared.outbox.get() else {
+        return;
+    };
+    let message = Message {
+        topic,
+        text,
+        confirm,
+    };
+    let stats = &shared.stats;
+    if !stats.mqtt_up.load(Ordering::Relaxed) || outbox.try_send(message).is_err() {
+        stats.mqtt_dropped.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Starts MQTT, once, if a broker is set.
 fn start_mqtt(settings: &Settings, shared: &Arc<Shared>) -> anyhow::Result<()> {
-    let mut slot = shared.mqtt.lock().ok().context("MQTT is stuck")?;
-    let (None, Some(url)) = (&*slot, settings.get("mqtt-url")) else {
+    let (None, Some(url)) = (shared.outbox.get(), settings.get("mqtt-url")) else {
         return Ok(());
     };
     let (user, password) = (settings.get("mqtt-user"), settings.get("mqtt-password"));
-    let prefix = shared.name.clone();
-    let status = format!("{prefix}/status");
+    let status = format!("{}/status", shared.name);
     let config = MqttClientConfiguration {
-        client_id: Some(&prefix),
+        client_id: Some(&shared.name),
         username: user.as_deref(),
         password: password.as_deref(),
         keep_alive_interval: Some(Duration::from_secs(30)),
@@ -205,8 +225,8 @@ fn start_mqtt(settings: &Settings, shared: &Arc<Shared>) -> anyhow::Result<()> {
         let stats = &state.stats;
         match event.payload() {
             EventPayload::Connected(_) => {
-                stats.mqtt_up.store(true, Ordering::Relaxed);
                 stats.mqtt_greet.store(true, Ordering::Relaxed);
+                stats.mqtt_up.store(true, Ordering::Relaxed);
                 state.say("MQTT is connected");
             }
             EventPayload::Disconnected if stats.mqtt_up.swap(false, Ordering::Relaxed) => {
@@ -218,45 +238,48 @@ fn start_mqtt(settings: &Settings, shared: &Arc<Shared>) -> anyhow::Result<()> {
             _ => {}
         }
     })?;
-    *slot = Some(Mqtt { client, prefix });
+    let (outbox, messages) = sync_channel(WAITING_MESSAGES);
+    let state = shared.clone();
+    crate::spawn("mqtt-out", 8192, 5, move || {
+        publish(client, &messages, &state);
+    })?;
+    // Only this thread sets it.
+    let _ = shared.outbox.set(outbox);
     Ok(())
 }
 
-/// Publishes to `NAME/topic`, if the broker is connected. Frames go out once and
+/// The publishing thread. Only it waits for the network. Frames go out once and
 /// unconfirmed, as the Pi tap sends them.
-pub fn publish(
-    mqtt: &Mutex<Option<Mqtt>>,
-    shared: &Shared,
-    topic: &str,
-    text: &str,
-    confirm: bool,
-) {
-    let Ok(mut slot) = mqtt.lock() else { return };
-    let Some(mqtt) = &mut *slot else { return };
+fn publish(mut client: EspMqttClient<'static>, messages: &Receiver<Message>, shared: &Shared) {
     let stats = &shared.stats;
-    if !stats.mqtt_up.load(Ordering::Relaxed) {
-        stats.mqtt_dropped.fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    let mut path = String::new();
-    if stats.mqtt_greet.swap(false, Ordering::Relaxed) {
-        let _ = write!(path, "{}/status", mqtt.prefix);
-        let _ = mqtt
-            .client
-            .enqueue(&path, QoS::AtLeastOnce, true, b"online");
-        path.clear();
-    }
-    let _ = write!(path, "{}/{topic}", mqtt.prefix);
-    let qos = if confirm {
-        QoS::AtLeastOnce
-    } else {
-        QoS::AtMostOnce
-    };
-    if mqtt
-        .client
-        .enqueue(&path, qos, false, text.as_bytes())
-        .is_err()
-    {
-        stats.mqtt_dropped.fetch_add(1, Ordering::Relaxed);
+    loop {
+        // Wakes without a message too, to say "online" on a quiet bus.
+        let message = messages.recv_timeout(Duration::from_secs(1));
+        if stats.mqtt_greet.swap(false, Ordering::Relaxed) {
+            let status = format!("{}/status", shared.name);
+            if client
+                .publish(&status, QoS::AtLeastOnce, true, b"online")
+                .is_err()
+            {
+                stats.mqtt_greet.store(true, Ordering::Relaxed);
+            }
+        }
+        let message = match message {
+            Ok(message) => message,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let topic = format!("{}/{}", shared.name, message.topic);
+        let qos = if message.confirm {
+            QoS::AtLeastOnce
+        } else {
+            QoS::AtMostOnce
+        };
+        if client
+            .publish(&topic, qos, false, message.text.as_bytes())
+            .is_err()
+        {
+            stats.mqtt_dropped.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }

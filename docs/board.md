@@ -69,7 +69,14 @@ It passes when, after ten minutes under that load, the report says all of these:
   where it was played, and every frame decoded
 - `0 gaps`
 - `Wi-Fi up (1 changes)`, and pages served still counting up
-- `MQTT up`, and `confirmed` rising by one with each report
+- `MQTT up`, `confirmed` rising by one with each report, and `dropped` no longer
+  rising once MQTT is up
+- bytes free `at worst` staying well above zero
+
+Any gap at all needs explaining before going on, even one.
+
+Not checked: whether the broker's certificate has expired. The chip has no clock
+until the network tells it the time.
 
 The signal is harder than a real bus: three glitches on each rising edge, down to
 1.5 µs, and bursts of 250,000 edges a second.

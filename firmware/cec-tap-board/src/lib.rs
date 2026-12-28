@@ -14,7 +14,8 @@ mod usb;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,7 +29,7 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::*;
 
 use capture::Capture;
-use network::{Mqtt, publish};
+use network::{Message, send};
 use settings::Settings;
 
 /// D2, from the buffer. Only ever an input.
@@ -73,8 +74,8 @@ struct Shared {
     now_ns: Mutex<u64>, // the end of the newest samples
     history: Mutex<History>,
     recent: Mutex<VecDeque<String>>,
-    verdict: Mutex<String>, // the self-check's
-    mqtt: Mutex<Option<Mqtt>>,
+    verdict: Mutex<String>,                // the self-check's
+    outbox: OnceLock<SyncSender<Message>>, // to MQTT, once a broker is in use
 }
 
 impl Shared {
@@ -101,7 +102,7 @@ impl Shared {
         let mut text = format!(
             "{} | bus {} | {} frames, {} edges, {} glitches removed, {} gaps | \
              Wi-Fi {} ({} changes) | {} pages served | \
-             MQTT {}, {} confirmed, {} dropped | {} USB lines dropped | {} bytes free",
+             MQTT {}, {} confirmed, {} dropped | {} USB lines dropped | {} bytes free, {} at worst",
             self.name,
             is(&s.high, "high", "LOW"),
             count(&s.frames),
@@ -117,6 +118,8 @@ impl Shared {
             usb::dropped(),
             // SAFETY: always safe to call.
             unsafe { esp_get_free_heap_size() },
+            // SAFETY: always safe to call.
+            unsafe { esp_get_minimum_free_heap_size() },
         );
         if let Ok(verdict) = self.verdict.lock()
             && !verdict.is_empty()
@@ -143,7 +146,7 @@ pub fn run(mode: Mode) -> anyhow::Result<()> {
         history: Mutex::new(History::new(HISTORY_EDGES)),
         recent: Mutex::new(VecDeque::new()),
         verdict: Mutex::new(String::new()),
-        mqtt: Mutex::new(None),
+        outbox: OnceLock::new(),
     });
 
     let pin = match mode {
@@ -185,7 +188,7 @@ pub fn run(mode: Mode) -> anyhow::Result<()> {
         let summary = shared.summary();
         shared.say(&summary);
         if mode == Mode::Check {
-            publish(&shared.mqtt, &shared, "check", &summary, true);
+            send(&shared, "check", summary, true);
         }
     }
 }
@@ -269,11 +272,12 @@ fn share(frame: &Frame, shared: &Shared) {
         }
         recent.push_back(json.clone());
     }
-    // The self-check's frames are not news, and would bury its report.
+    // The self-check's frames would bury its report on USB. They do go to MQTT,
+    // so that it tests the path the tap's take.
     if shared.mode == Mode::Tap {
-        publish(&shared.mqtt, shared, "frames", &json, false);
-        usb::line(json);
+        usb::line(json.clone());
     }
+    send(shared, "frames", json, false);
 }
 
 fn obey(line: &str, settings: &Settings, shared: &Shared) {

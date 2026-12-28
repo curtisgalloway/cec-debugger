@@ -65,6 +65,10 @@ fn check(name: &str, value: &str) -> Result<(), &'static str> {
         "mqtt-url" if !value.starts_with("mqtts://") && !value.starts_with("mqtt://") => {
             Err("an MQTT URL starts with mqtts:// or mqtt://")
         }
+        // The MQTT library prints a URL it cannot read.
+        "mqtt-url" if value.contains('@') => {
+            Err("leave the user and password out of the URL; use mqtt-user and mqtt-password")
+        }
         _ if value.len() > 128 => Err("the value is longer than 128 bytes"),
         _ => Ok(()),
     }
