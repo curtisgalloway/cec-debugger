@@ -80,6 +80,7 @@ driver: see [The driver](docs/image.md#the-driver).
 - [MQTT](docs/mqtt.md): publish decoded frames to a broker. Off until configured.
 - [The image](docs/image.md): what it changes, how to roll back, and the driver.
 - [How it works](docs/how-it-works.md): the ringing filter and staying passive.
+- [The XIAO tap](docs/board.md): the same tap on a Wi-Fi module. In development.
 - [Testing](docs/testing.md): what has been checked, and what has not.
 
 ## Development
