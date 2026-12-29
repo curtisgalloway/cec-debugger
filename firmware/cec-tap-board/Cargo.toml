@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cec-tap-board"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace: this crate builds only for the board, with nightly Rust.
+[workspace]
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+opt-level = "z"
+
+[dependencies]
+anyhow = "1"
+cec-decode = { path = "../cec-decode" }
+cec-tap-core = { path = "../cec-tap-core" }
+esp-idf-svc = "0.54"
+
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]
+
+[[package.metadata.esp-idf-sys.extra_components]]
+bindings_header = "bindings.h"
+bindings_module = "parlio"

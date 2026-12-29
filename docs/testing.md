@@ -54,5 +54,10 @@ Rust decoder has not run on a microcontroller or against a live bus. With a
 message too short for a field it leaves the field out, where `cec-ctl` prints
 bytes left over from an earlier message, and it names only one CDC sub-message.
 
+The [XIAO firmware](board.md) (2026-12-28) builds, and has not run on hardware. Its
+portable half is tested by `cargo test`: the self-check signal, sampled as the
+board would sample it, decodes without an error, lost samples are noticed, and
+`cec-ctl` in the build VM read a trace it wrote (20 of 20 frames).
+
 Not tested: `publish` on the Pi against a real broker, `watch` against the live bus, the tap wired inline instead of on a
 spare port, and buses other than this one.

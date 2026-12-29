@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Curtis Galloway
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cec-tap-core"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The parts of the tap board's firmware that need no hardware"
+
+[dependencies]
+cec-decode = { path = "../cec-decode" }

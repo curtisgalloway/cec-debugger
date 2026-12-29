@@ -106,12 +106,14 @@ USB-C power --> XIAO --> 3V3 --> buffer
 
 ## Firmware
 
-A Rust workspace in `firmware/` in this repository, in three crates:
+Rust crates in `firmware/` in this repository. `cec-tap-board` builds on its own,
+because it needs nightly Rust and the chip's target; the others share a workspace:
 
 | Crate | Job | Runs on |
 | --- | --- | --- |
 | `cec-decode` | Edges in; filtered edges, frames, JSON and `.pin` text out. No hardware access, no clock of its own. | Board and Mac |
 | `cec-decode-cli` | Decodes a saved `.pin` file to the same JSON. For testing and use without Linux. | Mac, Linux |
+| `cec-tap-core` | Samples to edges, the edge history, the self-check signal and its judge, USB commands. No hardware access. | Board and Mac |
 | `cec-tap-board` | Capture, Wi-Fi, web page, USB, MQTT, settings. | XIAO |
 
 ### Capture
@@ -123,8 +125,10 @@ A Rust workspace in `firmware/` in this repository, in three crates:
   millisecond. Capture must sustain at least 5,000 edges a second.
 - If edges are ever lost, count them and say so on the page, over USB and in the
   trace. Never drop silently.
-- Which ESP32-C6 peripheral does this is left to the builder; settle it in the
-  first milestone on real hardware.
+- The parallel input peripheral (PARLIO) samples the pin every 0.5 µs and DMA
+  writes the samples to memory, so no edge waits for the processor. Lost samples
+  show up as a count that falls behind the clock. To be confirmed on hardware
+  in step 2.
 
 ### Filter and decoder
 
