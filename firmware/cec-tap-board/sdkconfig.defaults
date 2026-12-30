@@ -7,6 +7,8 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=12000
 CONFIG_FREERTOS_HZ=1000
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+# An open TLS connection holds its buffers, about 20 KB, only while they are used.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
 # The capture interrupt keeps running while flash is being written.
 CONFIG_PARLIO_RX_ISR_CACHE_SAFE=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y

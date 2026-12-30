@@ -81,6 +81,14 @@ Also seen there:
   send, and reconnected by itself.
 - A download too slow for the test signal, which is far busier than a real bus,
   marked the loss in the trace.
+- MQTT over TLS, with the same downloads running, to a public test broker for
+  about a minute at a time: the board connected, every message that arrived was
+  readable, and capture had no gap. It refused the same broker's other port,
+  whose certificate comes from a private authority, and sent nothing there. Free
+  memory went down to 10 KB in the first run. TLS buffers are now held only while
+  they are used, and a 40-second run after that change stayed above 36 KB.
+- When a broker is slow to confirm a status report, the board sends the report
+  again each second, so it can arrive more than once. Frames are sent once.
 - Wi-Fi dropped once in a 30-second trial of an earlier version, and came back
   by itself in about 9 seconds with no gap in capture. The cause is not known. It
   did not happen in the three ten-minute runs after it. The board now prints the
@@ -90,5 +98,5 @@ The portable half is tested by `cargo test`: the self-check signal, sampled as
 the board would sample it, decodes without an error, lost samples are noticed,
 and `cec-ctl` in the build VM read a trace it wrote (20 of 20 frames).
 
-Not tested: encrypted MQTT, a XIAO itself, the breadboard circuit, a real bus,
-and unplugging USB while it runs.
+Not tested: MQTT over TLS for longer than about a minute, a XIAO itself, the
+breadboard circuit, a real bus, and unplugging USB while it runs.
