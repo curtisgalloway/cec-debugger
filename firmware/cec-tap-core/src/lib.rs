@@ -26,6 +26,6 @@ pub mod selfcheck;
 mod tap;
 pub mod web;
 
-pub use history::History;
+pub use history::{History, Reader, write_pin};
 pub use sampler::{SAMPLE_NS, Sampler};
 pub use tap::Tap;

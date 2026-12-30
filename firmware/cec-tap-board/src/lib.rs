@@ -13,7 +13,7 @@ mod settings;
 mod usb;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -61,6 +61,8 @@ struct Stats {
     pages: AtomicU32,
     wifi_up: AtomicBool,
     wifi_changes: AtomicU32,
+    wifi_reason: AtomicU32, // why it last went down, until it is printed
+    wifi_signal: AtomicI32, // at that time
     mqtt_up: AtomicBool,
     mqtt_greet: AtomicBool, // "online" is still to be sent
     mqtt_confirmed: AtomicU32,

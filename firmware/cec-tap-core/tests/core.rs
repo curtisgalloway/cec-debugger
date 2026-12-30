@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use cec_decode::{Edge, Frame, PinEvent, PinTrace};
 use cec_tap_core::command::{Command, parse};
 use cec_tap_core::selfcheck::{Judge, MAX_PULSES, Pattern, Score, patterns};
-use cec_tap_core::{History, SAMPLE_NS, Sampler, Tap};
+use cec_tap_core::{History, SAMPLE_NS, Sampler, Tap, write_pin};
 
 const CHUNK: usize = 2048;
 const CHUNK_US: u64 = CHUNK as u64 * 8 * SAMPLE_NS / 1000;
@@ -174,13 +174,9 @@ fn history_keeps_the_newest_edges() {
         history.push(*event);
         small.push(*event);
     }
-    assert!(history.events().eq(events.iter().copied()));
+    assert_eq!(contents(&history), events);
     assert_eq!(small.len(), 500);
-    assert!(
-        small
-            .events()
-            .eq(events[events.len() - 500..].iter().copied())
-    );
+    assert_eq!(contents(&small), events[events.len() - 500..]);
 }
 
 #[test]
@@ -202,17 +198,77 @@ fn history_survives_a_long_silence() {
     ];
     let mut history = History::new(50);
     events.iter().for_each(|e| history.push(*e));
-    assert!(history.events().eq(events));
+    assert_eq!(contents(&history), events);
+}
+
+fn edge(at_us: u64, high: bool) -> Edge {
+    let at_ns = at_us * 1000;
+    Edge { at_ns, high }
+}
+
+/// Everything in the history, read a few edges at a time.
+fn contents(history: &History) -> Vec<PinEvent> {
+    let mut reader = history.reader();
+    let mut events = Vec::new();
+    loop {
+        let piece = history.read(&mut reader, 7);
+        assert!(piece.len() <= 7);
+        if piece.is_empty() {
+            return events;
+        }
+        events.extend(piece);
+    }
+}
+
+#[test]
+fn reading_the_history_stops_where_it_ended_at_the_start() {
+    let mut history = History::new(100);
+    (0..10).for_each(|n| history.push(PinEvent::Edge(edge(n, n % 2 == 0))));
+    let mut reader = history.reader();
+    assert_eq!(history.read(&mut reader, 6).len(), 6);
+    (10..20).for_each(|n| history.push(PinEvent::Edge(edge(n, n % 2 == 0))));
+    let rest = history.read(&mut reader, 100);
+    let expected: Vec<_> = (6..10)
+        .map(|n| PinEvent::Edge(edge(n, n % 2 == 0)))
+        .collect();
+    assert_eq!(rest, expected);
+    assert!(history.read(&mut reader, 100).is_empty());
+}
+
+#[test]
+fn a_reader_too_slow_for_the_bus_reports_the_loss() {
+    let mut history = History::new(10);
+    let push = |history: &mut History, from, to| {
+        (from..to).for_each(|n| history.push(PinEvent::Edge(edge(n, n % 2 == 0))));
+    };
+    push(&mut history, 0, 10);
+    let (mut slow, mut stuck) = (history.reader(), history.reader());
+    assert_eq!(history.read(&mut slow, 2).len(), 2);
+    push(&mut history, 10, 15);
+    let rest = history.read(&mut slow, 100);
+    assert_eq!(rest.len(), 5);
+    assert_eq!(rest[0], PinEvent::Lost(edge(5, false)));
+    assert_eq!(rest[1], PinEvent::Edge(edge(6, true)));
+    // Everything it had still to read is gone, which must show too.
+    push(&mut history, 15, 40);
+    let rest = history.read(&mut stuck, 100);
+    assert_eq!(rest, [PinEvent::Lost(edge(30, true))]);
+    assert!(history.read(&mut stuck, 100).is_empty());
 }
 
 fn pin_text(history: &History, now_ns: u64, boot: u64) -> String {
     let mut text = String::new();
-    history
-        .write_pin(now_ns, boot, |piece| {
+    let mut reader = history.reader();
+    write_pin(
+        || history.read(&mut reader, 100),
+        now_ns,
+        boot,
+        |piece| {
             text.push_str(piece);
             Ok::<_, Infallible>(())
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     text
 }
 

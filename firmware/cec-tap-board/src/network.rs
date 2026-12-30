@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
 use cec_tap_core::web::is_own_host;
+use cec_tap_core::write_pin;
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::http::Method;
@@ -21,12 +22,13 @@ use esp_idf_svc::mqtt::client::{
 };
 use esp_idf_svc::sntp::EspSntp;
 use esp_idf_svc::sys::{esp_crt_bundle_attach, esp_timer_get_time};
-use esp_idf_svc::wifi::{AuthMethod, ClientConfiguration, Configuration, EspWifi};
+use esp_idf_svc::wifi::{AuthMethod, ClientConfiguration, Configuration, EspWifi, WifiEvent};
 
 use crate::Shared;
 use crate::settings::Settings;
 
 const WAITING_MESSAGES: usize = 64;
+const EDGES_AT_ONCE: usize = 128;
 const RETRY: Duration = Duration::from_secs(10);
 /// An earlier clock has not been set yet: 2024-01-01.
 const SET_AFTER_US: u64 = 1_704_067_200_000_000;
@@ -51,7 +53,21 @@ pub fn run(modem: Modem<'static>, settings: &Settings, shared: &Arc<Shared>) -> 
     let password = settings.get("wifi-password").unwrap_or_default();
     // Without flash of its own: the settings already keep the password, and
     // `clear` would miss a second copy.
-    let mut wifi = EspWifi::new(modem, EspSystemEventLoop::take()?, None)?;
+    let events = EspSystemEventLoop::take()?;
+    let mut wifi = EspWifi::new(modem, events.clone(), None)?;
+    let state = shared.clone();
+    // On the system's small stack, so it only stores what the loop below prints.
+    let _disconnects = events.subscribe::<WifiEvent, _>(move |event| {
+        if let WifiEvent::StaDisconnected(why) = event {
+            let stats = &state.stats;
+            stats
+                .wifi_signal
+                .store(why.rssi().into(), Ordering::Relaxed);
+            stats
+                .wifi_reason
+                .store(why.reason().into(), Ordering::Relaxed);
+        }
+    })?;
     wifi.set_configuration(&Configuration::Client(ClientConfiguration {
         ssid: name
             .as_str()
@@ -92,6 +108,13 @@ pub fn run(modem: Modem<'static>, settings: &Settings, shared: &Arc<Shared>) -> 
             } else {
                 shared.say("Wi-Fi is down");
             }
+        }
+        let reason = shared.stats.wifi_reason.swap(0, Ordering::Relaxed);
+        if reason != 0 {
+            let signal = shared.stats.wifi_signal.load(Ordering::Relaxed);
+            shared.say(&format!(
+                "Wi-Fi: no connection, reason {reason}, signal {signal} dBm"
+            ));
         }
         shared.stats.wifi_up.store(up, Ordering::Relaxed);
         thread::sleep(if up { Duration::from_secs(1) } else { RETRY });
@@ -141,8 +164,7 @@ fn serve(shared: &Arc<Shared>) -> anyhow::Result<EspHttpServer<'static>> {
             return Ok(());
         }
         state.stats.pages.fetch_add(1, Ordering::Relaxed);
-        let copy = state.history.lock().ok().and_then(|h| h.try_clone());
-        let Some(history) = copy else {
+        let Ok(mut reader) = state.history.lock().map(|h| h.reader()) else {
             request.into_status_response(503)?;
             return Ok(());
         };
@@ -155,9 +177,17 @@ fn serve(shared: &Arc<Shared>) -> anyhow::Result<EspHttpServer<'static>> {
                 ("Content-Disposition", "attachment; filename=cec-tap.pin"),
             ],
         )?;
-        history.write_pin(now_ns, boot_unix_us().unwrap_or(0), |piece| {
-            response.write_all(piece.as_bytes())
-        })?;
+        // A few edges at a time: a copy of them all would take most of the free
+        // memory, and the capture waits while the history is locked.
+        write_pin(
+            || {
+                let history = state.history.lock();
+                history.map_or_else(|_| Vec::new(), |h| h.read(&mut reader, EDGES_AT_ONCE))
+            },
+            now_ns,
+            boot_unix_us().unwrap_or(0),
+            |piece| response.write_all(piece.as_bytes()),
+        )?;
         Ok(())
     })?;
     Ok(server)

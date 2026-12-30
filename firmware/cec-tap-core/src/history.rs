@@ -18,8 +18,19 @@ pub struct History {
     entries: Vec<u32>,
     capacity: usize,
     oldest: usize,
+    replaced: u64,  // how many entries there were before the oldest
     before_ns: u64, // the time the oldest entry counts from
     last_ns: u64,   // the time of the newest entry
+}
+
+/// How far a reader of a [`History`] has come.
+#[derive(Debug)]
+pub struct Reader {
+    next: u64,
+    end: u64,
+    at_ns: u64,
+    level: Option<bool>,
+    lost: bool,
 }
 
 impl History {
@@ -29,17 +40,10 @@ impl History {
             entries: Vec::with_capacity(capacity),
             capacity,
             oldest: 0,
+            replaced: 0,
             before_ns: 0,
             last_ns: 0,
         }
-    }
-
-    /// A copy, or None when there is no memory for one.
-    pub fn try_clone(&self) -> Option<Self> {
-        let mut entries = Vec::new();
-        entries.try_reserve_exact(self.entries.len()).ok()?;
-        entries.extend_from_slice(&self.entries);
-        Some(Self { entries, ..*self })
     }
 
     pub fn len(&self) -> usize {
@@ -68,61 +72,58 @@ impl History {
         self.append(ticks | lost | if edge.high { HIGH } else { 0 });
     }
 
-    /// The edges, oldest first.
-    pub fn events(&self) -> impl Iterator<Item = PinEvent> {
-        let (newer, older) = self
-            .entries
-            .split_at_checked(self.oldest)
-            .unwrap_or_default();
-        let mut at_ns = self.before_ns;
-        let mut level = None;
-        older.iter().chain(newer).filter_map(move |&entry| {
-            at_ns = at_ns.saturating_add(length_ns(entry));
-            let high = entry & HIGH != 0;
-            if level.replace(high) == Some(high) && entry & LOST == 0 {
-                return None;
-            }
-            let edge = Edge { at_ns, high };
-            Some(if entry & LOST == 0 {
-                PinEvent::Edge(edge)
-            } else {
-                PinEvent::Lost(edge)
-            })
-        })
+    /// Reads from the oldest edge to the one that is newest now.
+    pub fn reader(&self) -> Reader {
+        Reader {
+            next: self.replaced,
+            end: self.replaced.saturating_add(self.entries.len() as u64),
+            at_ns: self.before_ns,
+            level: None,
+            lost: false,
+        }
     }
 
-    /// Writes the edges as a `.pin` trace, a piece at a time, until `write`
-    /// fails. `boot_unix_us` is the time of day when the edges' clock was zero.
-    pub fn write_pin<E>(
-        &self,
-        now_ns: u64,
-        boot_unix_us: u64,
-        mut write: impl FnMut(&str) -> Result<(), E>,
-    ) -> Result<(), E> {
-        const PIECE: usize = 1024;
-        let mut events = self.events();
-        let Some(PinEvent::Edge(first) | PinEvent::Lost(first)) = events.next() else {
-            return Ok(());
-        };
-        let start_unix_us = match boot_unix_us {
-            0 => 0,
-            boot => boot.saturating_add(first.at_ns / 1000),
-        };
-        let (mut writer, mut text) = PinWriter::new(first.at_ns, start_unix_us, first.high);
-        for event in events {
-            let (edge, lost) = match event {
-                PinEvent::Edge(edge) => (edge, false),
-                PinEvent::Lost(edge) => (edge, true),
-            };
-            text.push_str(&writer.poll(edge.at_ns));
-            text.push_str(&writer.feed(edge, lost));
-            if text.len() >= PIECE {
-                write(&text)?;
-                text.clear();
-            }
+    /// The next edges, `most` of them or fewer, or none at the end. New edges
+    /// may be added between two reads. When they have replaced some that were
+    /// still to be read, the next one is marked as following a loss.
+    pub fn read(&self, reader: &mut Reader, most: usize) -> Vec<PinEvent> {
+        let mut events = Vec::with_capacity(most);
+        if reader.next < self.replaced {
+            reader.next = self.replaced;
+            reader.end = reader.end.max(self.replaced.saturating_add(1));
+            reader.at_ns = self.before_ns;
+            reader.lost = true;
         }
-        text.push_str(&writer.poll(now_ns));
-        write(&text)
+        while events.len() < most && reader.next < reader.end {
+            let Some(entry) = self.entry(reader.next) else {
+                break;
+            };
+            reader.next = reader.next.saturating_add(1);
+            reader.at_ns = reader.at_ns.saturating_add(length_ns(entry));
+            let high = entry & HIGH != 0;
+            let lost = std::mem::take(&mut reader.lost) || entry & LOST != 0;
+            if reader.level.replace(high) == Some(high) && !lost {
+                continue;
+            }
+            let edge = Edge {
+                at_ns: reader.at_ns,
+                high,
+            };
+            events.push(if lost {
+                PinEvent::Lost(edge)
+            } else {
+                PinEvent::Edge(edge)
+            });
+        }
+        events
+    }
+
+    /// The entry with this number, counting every one there has ever been.
+    fn entry(&self, number: u64) -> Option<u32> {
+        let after_oldest = usize::try_from(number.checked_sub(self.replaced)?).ok()?;
+        let index = self.oldest.checked_add(after_oldest)?;
+        let index = index.checked_sub(self.capacity).unwrap_or(index);
+        self.entries.get(index).copied()
     }
 
     fn ticks_to(&self, at_ns: u64) -> u64 {
@@ -138,6 +139,7 @@ impl History {
         if let Some(slot) = self.entries.get_mut(self.oldest) {
             self.before_ns = self.before_ns.saturating_add(length_ns(*slot));
             *slot = entry;
+            self.replaced = self.replaced.saturating_add(1);
         }
         self.oldest = self.oldest.saturating_add(1);
         if self.oldest >= self.capacity {
@@ -148,4 +150,48 @@ impl History {
 
 fn length_ns(entry: u32) -> u64 {
     u64::from(entry & TICKS).saturating_mul(SAMPLE_NS)
+}
+
+/// Writes edges as a `.pin` trace, a piece at a time, until `write` fails.
+/// `read` gives the next few edges, and none at the end. `boot_unix_us` is the
+/// time of day when the edges' clock was zero.
+pub fn write_pin<E>(
+    mut read: impl FnMut() -> Vec<PinEvent>,
+    now_ns: u64,
+    boot_unix_us: u64,
+    mut write: impl FnMut(&str) -> Result<(), E>,
+) -> Result<(), E> {
+    const PIECE: usize = 1024;
+    let mut events = read().into_iter();
+    let Some(PinEvent::Edge(first) | PinEvent::Lost(first)) = events.next() else {
+        return Ok(());
+    };
+    let start_unix_us = match boot_unix_us {
+        0 => 0,
+        boot => boot.saturating_add(first.at_ns / 1000),
+    };
+    let (mut writer, mut text) = PinWriter::new(first.at_ns, start_unix_us, first.high);
+    let mut end_ns = now_ns;
+    loop {
+        for event in events {
+            let (edge, lost) = match event {
+                PinEvent::Edge(edge) => (edge, false),
+                PinEvent::Lost(edge) => (edge, true),
+            };
+            end_ns = end_ns.max(edge.at_ns);
+            text.push_str(&writer.poll(edge.at_ns));
+            text.push_str(&writer.feed(edge, lost));
+            if text.len() >= PIECE {
+                write(&text)?;
+                text.clear();
+            }
+        }
+        let more = read();
+        if more.is_empty() {
+            break;
+        }
+        events = more.into_iter();
+    }
+    text.push_str(&writer.poll(end_ns));
+    write(&text)
 }
