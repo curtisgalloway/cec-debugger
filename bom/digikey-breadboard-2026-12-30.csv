@@ -1,0 +1,5 @@
+part,qty,mfr,refdes,ref,notes
+74LVC1G17W5-7CT-ND,5,Diodes Incorporated,U1,buffer,"Needs 1; 4 spares because it is tiny and cheap"
+1568-00717-ND,2,SparkFun,,adapter,"SOT-23 to breadboard adapter. Needs 1; 1 spare for a bad solder joint"
+BC1084CT-ND,5,Vishay,C1,100nF,"Needs 1; 4 spares"
+1528-1715-ND,1,Adafruit,J1,hdmi,"HDMI socket to screw terminals, Adafruit 3120"
