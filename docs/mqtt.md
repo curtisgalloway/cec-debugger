@@ -38,9 +38,9 @@ runs and `offline` (retained) after, including when the Pi loses power.
 
 Run this on the Pi. The block asks for the broker's hostname, a user
 name, and a password that is typed without echo, writes
-`/etc/cec-tap/mqtt.env` readable by root only, and starts the service. The
-parentheses make the shell read the whole block before it asks, so pasting it
-works, and the answers vanish when it ends:
+`/etc/cec-tap/mqtt.env` readable by root only, and starts the service, now and
+at every boot. The parentheses make the shell read the whole block before it
+asks, so pasting it works, and the answers vanish when it ends:
 
 ```bash
 (
@@ -53,6 +53,7 @@ printf 'MQTT_HOST=%s\nMQTT_USERNAME=%s\nMQTT_PASSWORD=%s\n' "$host" "$user" "$pa
 sudo install -d -m 0755 /etc/cec-tap
 sudo install -m 0600 -o root -g root mqtt.env.new /etc/cec-tap/mqtt.env
 rm mqtt.env.new
+sudo systemctl enable cec-tap-mqtt
 sudo systemctl restart cec-tap-mqtt
 )
 ```
@@ -80,9 +81,11 @@ and never printed.
 
 On the Pi, `systemctl status cec-tap-mqtt` and
 `journalctl -u cec-tap-mqtt`: the journal has connection changes and errors, and
-never the frames. From another machine, `mosquitto_sub -h BROKER -t 'cec-tap/#' -v`
-with your broker's address and login. If the broker goes away the Pi keeps
-capturing, drops the frames it cannot send, and logs how many when it reconnects.
+never the frames. `systemctl is-enabled cec-tap-mqtt` prints `enabled` if it
+will start at the next boot. From another machine,
+`mosquitto_sub -h BROKER -t 'cec-tap/#' -v` with your broker's address and login.
+If the broker goes away the Pi keeps capturing, drops the frames it cannot send,
+and logs how many when it reconnects.
 
 ## Turn it off
 
