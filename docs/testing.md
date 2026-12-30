@@ -35,6 +35,11 @@ dropped frames), and it ran with the unit's hardening settings applied.
 `boot-test` checks that the image has the service enabled, `paho-mqtt` working,
 no config file, and that `publish` without a config exits with status 3.
 
+The steps in [mqtt.md](mqtt.md) were run as written on a copy of the image,
+booted four times in the emulator (2026-12-30), with no broker. After Turn it off
+and Turn it on, the service started at the next boot. With the config file
+removed, the next boot skipped it.
+
 The Rust decoder in `firmware/` (2026-12-26) is checked by `cargo fmt --check`,
 `cargo clippy --all-targets -- -D warnings` and `cargo test`, run there. The
 tests decode all 1,121 invented frames in `tests/data/corpus.jsonl` as
