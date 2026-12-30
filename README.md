@@ -36,6 +36,9 @@ Debian or Ubuntu with the packages listed in `lima/cec-tap.yaml`:
 About 90 seconds after the first run. The result is `out/cec-tap.img.xz` and its
 manifest.
 
+To let a coding agent log in to the Pi, see
+[A login for a coding agent](docs/image.md#a-login-for-a-coding-agent-optional).
+
 ## 2. Flash a card
 
 Open the manifest in Raspberry Pi Imager, not the `.img.xz`. Without the manifest

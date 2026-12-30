@@ -21,6 +21,28 @@ hardware. *Pin monitoring*: recording each time the wire goes high or low.
 | `/etc/systemd/system/cec-tap-mqtt.service` | The publisher, enabled, skipped until `/etc/cec-tap/mqtt.env` exists |
 | `/etc/udev/rules.d/60-cec-tap.rules` | Only root may open the tap |
 
+## A login for a coding agent (optional)
+
+By default the image has no account; Raspberry Pi Imager adds yours. To let a
+coding agent on your computer run checks on the Pi itself, build with its SSH
+public key:
+
+```bash
+./build.py --agent-key ~/.ssh/AGENT_KEY.pub
+```
+
+This writes `out/cec-tap-agent.img.xz` and its manifest. The image gets an
+account named `claude` with that key, no password, and `sudo` for everything.
+Still turn SSH on in Raspberry Pi Imager.
+
+**Never publish this image or give someone the card.** Whoever holds the private
+key controls every Pi flashed from it. To remove the account from a running Pi:
+
+```bash
+sudo rm -f /etc/sudoers.d/010_claude
+sudo userdel --remove claude
+```
+
 ## Roll back
 
 On a running Pi, then reboot:

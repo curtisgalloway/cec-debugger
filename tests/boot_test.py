@@ -40,6 +40,8 @@ cec-tap publish; echo "publish exit $?"
 echo "--- char devices"; grep -w cec /proc/devices
 echo "--- as user"; setpriv --reuid=1000 --regid=1000 --groups=44 \
     head -c0 /dev/$(basename /sys/devices/platform/cec-tap/cec*); echo "open exit $?"
+echo "--- agent"
+if id claude; then runuser -u claude -- sudo -n cec-tap doctor; echo "agent exit $?"; fi
 grep "pin 6 " /sys/kernel/debug/pinctrl/*gpio*/pinmux-pins
 grep "pin 6 " /sys/kernel/debug/pinctrl/*gpio*/pins
 grep -i cec /sys/kernel/debug/gpio
@@ -213,6 +215,8 @@ def main() -> None:
         "pin: /proc/devices has the char group cec that the service allows",
     )
     build.check("open exit 1" in pin, "pin: the video group cannot open the tap")
+    if "(claude)" in pin:
+        build.check("agent exit 0" in pin, "pin: the agent can run cec-tap with sudo")
     build.check("ignoring /dev/cec" in bus, "bus: the decoy adapter is ignored")
     decoded = bus.split("--- decode")[1].split("--- silent")[0]
     live = bus.split("--- record")[1].split("--- overwrite")[0]
