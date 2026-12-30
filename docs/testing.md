@@ -50,14 +50,53 @@ equal:
 
 In the build VM, `cec-tap decode` also read a trace of invented frames written
 by the library's `PinWriter`, and found all of them, including the last. The
-Rust decoder has not run on a microcontroller or against a live bus. With a
+Rust decoder has not run against a live bus. With a
 message too short for a field it leaves the field out, where `cec-ctl` prints
 bytes left over from an earlier message, and it names only one CDC sub-message.
 
-The [XIAO firmware](board.md) (2026-12-28) builds, and has not run on hardware. Its
-portable half is tested by `cargo test`: the self-check signal, sampled as the
-board would sample it, decodes without an error, lost samples are noticed, and
-`cec-ctl` in the build VM read a trace it wrote (20 of 20 frames).
-
 Not tested: `publish` on the Pi against a real broker, `watch` against the live bus, the tap wired inline instead of on a
 spare port, and buses other than this one.
+
+## The XIAO firmware
+
+The self-check of the [XIAO firmware](board.md) passed on 2026-12-29 on an
+ESP32-C6-DevKitM-1, which has the XIAO's chip on a different board. For ten
+minutes the board played its test signal into its own capture pin while two
+downloads at a time ran against its web page and an MQTT broker on the same
+network took its messages:
+
+| | Result |
+| --- | --- |
+| Patterns heard | 12,673 good, 0 bad, 0 missed |
+| Frames decoded | 8,449 good, 0 bad |
+| Gaps in capture | 0 |
+| Sent over Wi-Fi | 111 MB in 499 requests, no errors |
+| Frames received by the broker | as many as the board counted, in every 10-second report |
+| Free memory at the lowest | 48 KB |
+
+Also seen there:
+
+- 300 settings saved to flash during capture, with no gap.
+- The broker stopped for 11 seconds: the board counted the messages it could not
+  send, and reconnected by itself.
+- A download too slow for the test signal, which is far busier than a real bus,
+  marked the loss in the trace.
+- MQTT over TLS, with the same downloads running, to a public test broker for
+  about a minute at a time: the board connected, every message that arrived was
+  readable, and capture had no gap. It refused the same broker's other port,
+  whose certificate comes from a private authority, and sent nothing there. Free
+  memory went down to 10 KB in the first run. TLS buffers are now held only while
+  they are used, and a 40-second run after that change stayed above 36 KB.
+- When a broker is slow to confirm a status report, the board sends the report
+  again each second, so it can arrive more than once. Frames are sent once.
+- Wi-Fi dropped once in a 30-second trial of an earlier version, and came back
+  by itself in about 9 seconds with no gap in capture. The cause is not known. It
+  did not happen in the three ten-minute runs after it. The board now prints the
+  reason when it does.
+
+The portable half is tested by `cargo test`: the self-check signal, sampled as
+the board would sample it, decodes without an error, lost samples are noticed,
+and `cec-ctl` in the build VM read a trace it wrote (20 of 20 frames).
+
+Not tested: MQTT over TLS for longer than about a minute, a XIAO itself, the
+breadboard circuit, a real bus, and unplugging USB while it runs.

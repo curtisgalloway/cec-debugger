@@ -6,13 +6,15 @@ SPDX-License-Identifier: Apache-2.0
 # The XIAO tap: first check and breadboard
 
 This is step 2 of the [board design](superpowers/specs/2026-12-24-cec-tap-board-design.md):
-proving that a small Wi-Fi module can do what the Pi tap does. **It has not run on
-real hardware yet.**
+proving that a small Wi-Fi module can do what the Pi tap does. **The self-check
+passes on real hardware; the breadboard is not built yet.**
+[Results so far](testing.md#the-xiao-firmware).
 
 **Terms.** *XIAO*: Seeed's thumb-sized ESP32-C6 module with USB-C and Wi-Fi.
 *ESP-IDF*: the chip maker's development kit, which the build downloads. *Edge*:
 the CEC wire changing level. *Glitch*: a pulse under 100 µs, which is
 [ringing](how-it-works.md#ringing), not data. *Broker*: an MQTT server.
+*DevKitM-1*: Espressif's own, larger board with the same chip.
 
 | Program | Needs | Does |
 | --- | --- | --- |
@@ -35,15 +37,23 @@ cd firmware/cec-tap-board
 cargo build --release
 ```
 
+### On an ESP32-C6-DevKitM-1
+
+The same programs run on it unchanged. Use the USB socket marked `ESP32-C6 USB`,
+not `UART`, and leave the J5 jumper on. XIAO pin D2 is the pin labeled `2`, and
+D10 is `18`. Leave `3` and `14` empty: the firmware drives them for an antenna
+switch that only the XIAO has.
+
 ## Check the module alone
 
 **Leave every pin of the XIAO unconnected.** This program drives D10.
 
-1. Plug the XIAO into USB and load the check. It starts by itself and prints a
-   report every 10 seconds:
+1. Plug the XIAO into USB and load the check, with its own port in place of
+   `PORT`. Without `--port`, the loader may pick another USB device. The check
+   starts by itself and prints a report every 10 seconds:
 
    ```bash
-   cargo run --release --bin cec-tap-check
+   cargo run --release --bin cec-tap-check -- --port /dev/cu.PORT
    ```
 
 2. Type these with your own values, one at a time. They are kept on the board,
@@ -75,6 +85,9 @@ It passes when, after ten minutes under that load, the report says all of these:
 
 Any gap at all needs explaining before going on, even one.
 
+If Wi-Fi does not come up, or drops, the board prints a reason number, listed in
+Espressif's [table of reason codes](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32c6/api-guides/wifi.html#wi-fi-reason-code).
+
 Not checked: whether the broker's certificate has expired. The chip has no clock
 until the network tells it the time.
 
@@ -98,7 +111,8 @@ HDMI breakout                74LVC1G17 (SOT-23-5)           XIAO
 - Keep the capacitor close to the buffer's pins 3 and 5.
 
 Power the XIAO first, then plug the cable into a spare HDMI port on the TV. Load
-the tap with `cargo run --release --bin cec-tap-board`. Frames appear as JSON
+the tap with `cargo run --release --bin cec-tap-board -- --port /dev/cu.PORT`.
+Frames appear as JSON
 lines when you press Volume or Input on the TV remote. `bus LOW` in the report
 means the cable is unplugged or something holds the bus down.
 
