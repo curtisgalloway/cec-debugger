@@ -7,6 +7,9 @@
   ./build.py boot-test    boot the built image in an emulator and decode
                           simulated CEC traffic with it
 
+With --agent-key FILE the image also gets an account that a coding agent logs
+in to with that SSH key, with sudo and no password. Never publish that image.
+
 On a Mac both run in a Lima VM (lima/cec-tap.yaml), created on first use. On
 arm64 Debian or Ubuntu, run them as root. The stock image is never modified.
 """
@@ -45,6 +48,8 @@ MQTT_PACKAGE = "python3-paho-mqtt"  # for the optional cec-tap publish
 MQTT_UNIT = "cec-tap-mqtt.service"
 KERNEL_FLAVOR = "+rpt-rpi-v8"  # the kernel a Zero 2 W boots
 DTB = "bcm2710-rpi-zero-2-w.dtb"
+AGENT = "claude"  # the account --agent-key adds
+AGENT_SUDOERS = f"{AGENT} ALL=(ALL) NOPASSWD:ALL\n"
 CONFIG_BLOCK = """\
 # cec-tap: passive HDMI-CEC tap on GPIO 6, Zero 2 W only
 [pi02]
@@ -205,8 +210,45 @@ def install(source: Path, target: Path, mode: int) -> None:
     target.chmod(mode)
 
 
-def apply(root: Path, kernel: str, module: Path | None, mqtt_deb: Path) -> None:
+def public_key(name: str) -> str:
+    """Reads one SSH public key from a file, or from standard input for "-"."""
+    try:
+        text = sys.stdin.read() if name == "-" else Path(name).expanduser().read_text()
+    except OSError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    key = text.strip()
+    if "\n" in key or not key.startswith(("ssh-", "ecdsa-", "sk-")):
+        raise argparse.ArgumentTypeError(f"{name} is not a single SSH public key")
+    return key
+
+
+def add_agent(root: Path, key: str) -> None:
+    """Adds the agent's account: this SSH key, no password, sudo for anything."""
+    home = root / "home" / AGENT
+    if not home.exists():
+        # A system account, so it does not take the user ID that the account
+        # made by Raspberry Pi Imager expects.
+        run(
+            "chroot", root, "useradd", "--system", "--user-group", "--create-home",
+            "--shell", "/bin/bash", "--comment", "Coding agent", AGENT,
+        )  # fmt: skip
+    ssh = home / ".ssh"
+    ssh.mkdir(mode=0o700, exist_ok=True)
+    keys = ssh / "authorized_keys"
+    keys.write_text(key + "\n")
+    keys.chmod(0o600)
+    run("chroot", root, "chown", "-R", f"{AGENT}:{AGENT}", f"/home/{AGENT}/.ssh")
+    sudoers = root / "etc/sudoers.d" / f"010_{AGENT}"
+    sudoers.write_text(AGENT_SUDOERS)
+    sudoers.chmod(0o440)
+
+
+def apply(
+    root: Path, kernel: str, module: Path | None, mqtt_deb: Path, agent_key: str | None
+) -> None:
     """Makes every change to the image. Safe to repeat."""
+    if agent_key:
+        add_agent(root, agent_key)
     boot = root / "boot/firmware"
     run(
         "dtc", "-@", "-I", "dts", "-O", "dtb",
@@ -292,8 +334,27 @@ def gpio6_users(dtb: Path, gpio: str, phandle: str) -> list[str]:
     return users
 
 
-def verify(root: Path, kernel: str) -> None:
+def verify_agent(root: Path, agent_key: str | None) -> None:
+    """Checks the agent's account, or that there is none."""
+    accounts = (root / "etc/passwd").read_text().splitlines()
+    found = any(line.startswith(f"{AGENT}:") for line in accounts)
+    if not agent_key:
+        check(not found, "the image has no agent account")
+        return
+    check(found, f"the image has the account {AGENT}")
+    keys = root / "home" / AGENT / ".ssh/authorized_keys"
+    check(keys.read_text() == agent_key + "\n", "it accepts only the given SSH key")
+    shadow = (root / "etc/shadow").read_text().splitlines()
+    (entry,) = (line for line in shadow if line.startswith(f"{AGENT}:"))
+    check(entry.split(":")[1].startswith("!"), "it has no password")
+    run("chroot", root, "visudo", "--check", "--quiet")
+    allowed = output("chroot", root, "runuser", "-u", AGENT, "--", "sudo", "-n", "id")
+    check(allowed.startswith("uid=0(root)"), "it can use sudo without a password")
+
+
+def verify(root: Path, kernel: str, agent_key: str | None) -> None:
     """Checks the finished image without booting it."""
+    verify_agent(root, agent_key)
     boot = root / "boot/firmware"
     config = (boot / "config.txt").read_text()
     check(config.count("dtoverlay=cec-tap") == 1, "config.txt enables the tap once")
@@ -380,7 +441,8 @@ def fetch_stock() -> Path:
 
 def write_manifest(folder: Path, image: Path, raw_size: int, raw_sha: str) -> Path:
     """Writes the file that lets Raspberry Pi Imager customize this image."""
-    manifest = folder / "cec-tap.rpi-imager-manifest"
+    name = image.name.removesuffix(".img.xz")
+    manifest = folder / f"{name}.rpi-imager-manifest"
     today = datetime.date.today().isoformat()
     icons = "https://downloads.raspberrypi.com"
     content = {
@@ -398,7 +460,7 @@ def write_manifest(folder: Path, image: Path, raw_size: int, raw_sha: str) -> Pa
         },
         "os_list": [
             {
-                "name": f"cec-tap ({today})",
+                "name": f"{name} ({today})",
                 "description": f"Raspberry Pi OS Lite {RELEASE} + CEC tap",
                 "icon": f"{icons}/raspios_armhf/Raspberry_Pi_OS_(32-bit).png",
                 "url": image.as_uri(),
@@ -417,7 +479,7 @@ def write_manifest(folder: Path, image: Path, raw_size: int, raw_sha: str) -> Pa
     return manifest
 
 
-def build() -> None:
+def build(agent_key: str | None) -> None:
     stock = fetch_stock()
     WORK.mkdir(parents=True, exist_ok=True)
     raw = WORK / "cec-tap.img"
@@ -436,30 +498,33 @@ def build() -> None:
         before = snapshot(root)
 
     with mounted(raw, WORK / "root") as root:
-        apply(root, kernel, module, mqtt_deb)
+        apply(root, kernel, module, mqtt_deb, agent_key)
         once = snapshot(root)
-        apply(root, kernel, module, mqtt_deb)
+        apply(root, kernel, module, mqtt_deb, agent_key)
         # modules.*.bin are rewritten by depmod but must come out the same.
         check(snapshot(root) == once, "applying the change twice changes nothing")
         changed = [p for p, state in once.items() if state != before.get(p)]
         check(not before.keys() - once.keys(), "no stock file was removed")
         log("files added or changed:\n    " + "\n    ".join(changed))
-        verify(root, kernel)
+        verify(root, kernel, agent_key)
 
     log("compressing")
     folder = REPO / "out"
     folder.mkdir(exist_ok=True)
-    image = folder / "cec-tap.img.xz"
+    # Its own name, so an image with a login in it is not published by mistake.
+    name = "cec-tap-agent" if agent_key else "cec-tap"
+    image = folder / f"{name}.img.xz"
     raw_size, raw_sha = raw.stat().st_size, sha256(raw)
     run("xz", "--compress", "--keep", "--force", "--threads=0", "-3", raw)
     shutil.copyfile(raw.with_name("cec-tap.img.xz"), image)
     manifest = write_manifest(folder, image, raw_size, raw_sha)
-    (folder / "SHA256SUMS").write_text(f"{sha256(image)}  {image.name}\n")
+    sums = "SHA256SUMS-agent" if agent_key else "SHA256SUMS"
+    (folder / sums).write_text(f"{sha256(image)}  {image.name}\n")
     log(f"built {image}")
     log(f"flash with {manifest}")
 
 
-def in_vm(argv: list[str]) -> int:
+def in_vm(command: str, agent_key: str | None) -> int:
     """On a Mac, runs this script as root in the Lima VM."""
     if not shutil.which("limactl"):
         raise SystemExit("Lima is not installed; run: brew install lima")
@@ -472,9 +537,13 @@ def in_vm(argv: list[str]) -> int:
     if output("limactl", "list", "--format", "{{.Status}}", VM) != "Running":
         log("starting the build VM")
         run("limactl", "start", "--yes", VM)
-    command = ["limactl", "shell", "--workdir", str(REPO), VM]
-    command += ["sudo", "python3", "./build.py", *argv]
-    return subprocess.run(command, check=False).returncode
+    shell = ["limactl", "shell", "--workdir", str(REPO), VM]
+    shell += ["sudo", "python3", "./build.py", command]
+    if not agent_key:
+        return subprocess.run(shell, check=False).returncode
+    # The VM cannot see the key file, so the key goes in on standard input.
+    shell += ["--agent-key", "-"]
+    return subprocess.run(shell, input=agent_key, text=True, check=False).returncode
 
 
 def main() -> int:
@@ -484,12 +553,18 @@ def main() -> int:
     parser.add_argument(
         "command", nargs="?", choices=["build", "boot-test"], default="build"
     )
+    parser.add_argument(
+        "--agent-key", type=public_key, metavar="FILE",
+        help=f"SSH public key for a coding agent's account, {AGENT!r}, with full sudo",
+    )  # fmt: skip
     args = parser.parse_args()
+    if args.agent_key and args.command != "build":
+        parser.error("--agent-key only applies to build")
     if platform.system() == "Darwin":
-        return in_vm(sys.argv[1:])
+        return in_vm(args.command, args.agent_key)
     start = time.monotonic()
     if args.command == "build":
-        build()
+        build(args.agent_key)
     else:
         sys.path.insert(0, str(REPO / "tests"))
         sys.modules["build"] = sys.modules["__main__"]
